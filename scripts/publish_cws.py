@@ -1,9 +1,10 @@
 """Build, upload and submit ProfNudge to the Chrome Web Store (API v2).
 
 Usage:
-    python scripts/publish_cws.py auth --client-json <file>   # one-time sign-in, saves a refresh token
+    python scripts/publish_cws.py auth --client-json <file>   # one-time sign-in with a Desktop app OAuth client
     python scripts/publish_cws.py build            # only build extension/.output/profnudge-<version>-chrome.zip
     python scripts/publish_cws.py status            # show the store's current status for the item
+    python scripts/publish_cws.py upload --dry-run  # build and preview the upload without credentials or store calls
     python scripts/publish_cws.py upload            # build + upload the zip as a draft
     python scripts/publish_cws.py upload --submit   # build + upload + submit for review
 
@@ -30,6 +31,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from zipfile import BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parent.parent
 EXT = ROOT / "extension"
@@ -45,10 +48,26 @@ def manifest_version() -> str:
 
 def build() -> Path:
     import subprocess
-    subprocess.run("npm run zip", cwd=EXT, shell=True, check=True)
-    out = EXT / ".output" / f"profnudge-{manifest_version()}-chrome.zip"
-    if not out.exists():
-        sys.exit(f"Expected build output not found: {out}")
+
+    version = manifest_version()
+    try:
+        subprocess.run(["npm.cmd" if os.name == "nt" else "npm", "run", "zip"], cwd=EXT, check=True)
+    except FileNotFoundError:
+        sys.exit("npm is required. Install Node.js and run npm ci in extension/.")
+    except subprocess.CalledProcessError as e:
+        sys.exit(f"Extension ZIP build failed (exit {e.returncode}).")
+    out = EXT / ".output" / f"profnudge-{version}-chrome.zip"
+    try:
+        with ZipFile(out) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+            corrupt_entry = archive.testzip()
+    except (OSError, BadZipFile, KeyError, ValueError) as e:
+        sys.exit(f"Invalid extension ZIP {out}: {e}")
+    if corrupt_entry:
+        sys.exit(f"Invalid extension ZIP {out}: corrupt entry {corrupt_entry}")
+    zip_version = manifest.get("version") if isinstance(manifest, dict) else None
+    if zip_version != version:
+        sys.exit(f"ZIP manifest version {zip_version!r} does not match package version {version}.")
     print(f"Built {out.relative_to(ROOT)}")
     return out
 
@@ -81,6 +100,8 @@ def request(method: str, url: str, token: str | None = None, data: bytes | None 
             return json.loads(body) if body else {}
     except urllib.error.HTTPError as e:
         sys.exit(f"{method} {url} failed: HTTP {e.code}\n{e.read().decode('utf-8', 'replace')}")
+    except (urllib.error.URLError, TimeoutError) as e:
+        sys.exit(f"{method} {url} failed: {e}")
 
 
 def access_token(creds: dict) -> str:
@@ -99,6 +120,8 @@ def credentials_path() -> Path:
 
 def authorize(client_json: str | None) -> None:
     """One-time sign-in: gets a refresh token through a local loopback redirect and saves it."""
+    import base64
+    import hashlib
     import http.server
     import secrets
     import webbrowser
@@ -107,19 +130,26 @@ def authorize(client_json: str | None) -> None:
     creds = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     if client_json:
         client = json.loads(Path(client_json).read_text(encoding="utf-8"))
-        client = client.get("installed") or client.get("web") or client
+        if "web" in client:
+            sys.exit("Create a Desktop app OAuth client in Google Cloud and pass its JSON to --client-json.")
+        client = client.get("installed", client)
         creds["client_id"], creds["client_secret"] = client["client_id"], client["client_secret"]
     if not creds.get("client_id") or not creds.get("client_secret"):
         sys.exit("Need client_id and client_secret: pass --client-json <downloaded client file>.")
 
     state = secrets.token_urlsafe(16)
+    verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     result: dict = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            if query.get("state", [None])[0] == state:
+            if query.get("state", [None])[0] == state and ("code" in query or "error" in query):
                 result.update({k: v[0] for k, v in query.items()})
+            else:
+                self.send_error(400, "Invalid OAuth callback")
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
@@ -128,21 +158,27 @@ def authorize(client_json: str | None) -> None:
         def log_message(self, *args):
             pass
 
-    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-    redirect_uri = f"http://127.0.0.1:{server.server_port}"
-    auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
-        "client_id": creds["client_id"],
-        "redirect_uri": redirect_uri,
-        "response_type": "code",
-        "scope": "https://www.googleapis.com/auth/chromewebstore",
-        "access_type": "offline",
-        "prompt": "consent",
-        "state": state,
-    })
-    print(f"Opening your browser to sign in. If it doesn't open, visit:\n{auth_url}")
-    webbrowser.open(auth_url)
-    while "code" not in result and "error" not in result:
-        server.handle_request()
+    with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+        redirect_uri = f"http://127.0.0.1:{server.server_port}"
+        auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
+            "client_id": creds["client_id"],
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "https://www.googleapis.com/auth/chromewebstore",
+            "access_type": "offline",
+            "prompt": "consent",
+            "state": state,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        })
+        print(f"Opening your browser to sign in. If it doesn't open, visit:\n{auth_url}", flush=True)
+        webbrowser.open(auth_url)
+        deadline = time.monotonic() + 300
+        while not result:
+            server.timeout = deadline - time.monotonic()
+            if server.timeout <= 0:
+                sys.exit("No OAuth callback received within five minutes. Check the client type and try again.")
+            server.handle_request()
     if "error" in result:
         sys.exit(f"Sign-in failed: {result['error']}")
 
@@ -150,6 +186,7 @@ def authorize(client_json: str | None) -> None:
         "client_id": creds["client_id"],
         "client_secret": creds["client_secret"],
         "code": result["code"],
+        "code_verifier": verifier,
         "grant_type": "authorization_code",
         "redirect_uri": redirect_uri,
     }).encode()
@@ -161,7 +198,14 @@ def authorize(client_json: str | None) -> None:
     creds.pop("item_id", None)
     creds.setdefault("publisher_id", "")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(creds, indent=2), encoding="utf-8")
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temp:
+        temp_path = Path(temp.name)
+        try:
+            json.dump(creds, temp, indent=2)
+            temp.close()
+            temp_path.replace(path)
+        finally:
+            temp_path.unlink(missing_ok=True)
     print(f"Saved refresh token to {path}")
     if not creds["publisher_id"]:
         print("Still needed: add your publisher_id to that file (Developer Dashboard > Publisher > Settings).")
@@ -179,32 +223,40 @@ def upload(creds: dict, token: str, zip_path: Path) -> None:
     print(f"Uploading {zip_path.name} ...")
     result = request("POST", f"{API}/upload/v2/{item_path(creds)}:upload", token,
                      data=zip_path.read_bytes(), content_type="application/zip")
-    state = result.get("uploadState")
+    status = result
+    state = status.get("uploadState")
     print(f"Upload state: {state}")
     for _ in range(30):
         if state not in ("IN_PROGRESS", "UPLOAD_IN_PROGRESS"):
             break
         time.sleep(5)
-        state = fetch_status(creds, token).get("lastAsyncUploadState")
+        status = fetch_status(creds, token)
+        state = status.get("lastAsyncUploadState")
         print(f"Upload state: {state}")
     if state != "SUCCEEDED":
-        sys.exit(f"Upload did not succeed (state: {state}). Full response:\n{json.dumps(result, indent=2)}")
+        sys.exit(f"Upload did not succeed (state: {state}). Last response:\n{json.dumps(status, indent=2)}")
     print(f"Uploaded version {result.get('crxVersion') or manifest_version()} as a draft.")
 
 
 def submit(creds: dict, token: str) -> None:
     result = request("POST", f"{API}/v2/{item_path(creds)}:publish", token,
                      data=b"{}", content_type="application/json")
-    print("Submitted for review:")
+    print("Submitted for review. The store publishes on approval with the item's existing visibility settings.")
     print(json.dumps(result, indent=2))
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     allow_abbrev=False)
     parser.add_argument("command", choices=["auth", "build", "status", "upload"])
     parser.add_argument("--submit", action="store_true", help="after uploading, submit for review")
+    parser.add_argument("--dry-run", action="store_true", help="upload: build and preview without any store calls")
     parser.add_argument("--client-json", help="auth: OAuth client file downloaded from Google Cloud")
     args = parser.parse_args()
+    if args.command != "upload" and (args.submit or args.dry_run):
+        parser.error("--submit and --dry-run are only valid with upload")
+    if args.command != "auth" and args.client_json is not None:
+        parser.error("--client-json is only valid with auth")
 
     if args.command == "auth":
         authorize(args.client_json)
@@ -212,19 +264,24 @@ def main() -> None:
     if args.command == "build":
         build()
         return
-
-    creds = load_credentials()
-    token = access_token(creds)
-
-    if args.command == "status":
-        print(json.dumps(fetch_status(creds, token), indent=2))
+    if args.dry_run:
+        zip_path = build()
+        action = "upload and submit for review" if args.submit else "upload as a draft"
+        print(f"Dry run: would {action}: {zip_path.name}")
         return
 
-    upload(creds, token, build())
+    creds = load_credentials()
+    if args.command == "status":
+        print(json.dumps(fetch_status(creds, access_token(creds)), indent=2))
+        return
+
+    zip_path = build()
+    token = access_token(creds)
+    upload(creds, token, zip_path)
     if args.submit:
         submit(creds, token)
     else:
-        print("Not submitted. Re-run with --submit, or submit in the Developer Dashboard.")
+        print("Draft ready. Submit it for review in the Developer Dashboard when ready.")
 
 
 if __name__ == "__main__":

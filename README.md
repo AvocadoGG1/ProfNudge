@@ -55,6 +55,39 @@ npm run build          # production build in .output/chrome-mv3
 npm run zip            # zip for the Chrome Web Store
 ```
 
+### Chrome Web Store releases
+
+Use the production Supabase URL and anon key in `extension/.env`. Set
+`VITE_SUPPORT_URL` to your support page URL to show the **Support ProfNudge**
+link in the popup. Leave it empty to hide the link.
+
+From the repo root, with Python 3.10+ and the extension dependencies installed:
+
+```bash
+python scripts/publish_cws.py build
+python scripts/publish_cws.py upload --dry-run
+python scripts/publish_cws.py upload --dry-run --submit
+```
+
+Each command builds and checks the ZIP under `extension/.output/`. The dry runs
+show the intended action without credentials or Store API calls.
+
+For an actual release, bump `extension/package.json` and its lockfile to a version
+higher than the current [Chrome Web Store listing][store]. The owner can create a
+**Desktop app** OAuth client in Google Cloud and run
+`python scripts/publish_cws.py auth --client-json <path>` for initial setup. Keep the
+client JSON and credentials outside the repo. See
+[`scripts/publish_cws.py`](scripts/publish_cws.py) for the credentials path and
+publisher ID setup.
+
+`python scripts/publish_cws.py status` reads Store status.
+`python scripts/publish_cws.py upload` uploads a draft the owner can submit in the
+Developer Dashboard. To upload and submit in one command, the owner can run
+`python scripts/publish_cws.py upload --submit`. The Store publishes that
+submission automatically on approval using the item's existing visibility settings.
+
+[store]: https://chromewebstore.google.com/detail/profnudge/iheikcnfpflpekidkiaimcioeoandgff
+
 ## When RMP changes its form
 
 All Rate My Professors selectors live in [`extension/lib/rmp.ts`](extension/lib/rmp.ts). If autofill stops working, that is the only file that should need changes.

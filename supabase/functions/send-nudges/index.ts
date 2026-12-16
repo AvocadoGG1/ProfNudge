@@ -2,25 +2,15 @@
 // Invoked by pg_cron (see supabase/migrations/*_cron.sql) with `Authorization: Bearer <CRON_SECRET>`.
 
 import { adminClient } from '../_shared/db.ts';
-import { isDue, MAX_NUDGES } from '../_shared/schedule.ts';
+import { type NudgeRow, runNudges } from '../_shared/nudges.ts';
+import { MAX_NUDGES } from '../_shared/schedule.ts';
 import { actionUrl, confirmUrl } from '../_shared/tokens.ts';
 
 const RMP = 'https://www.ratemyprofessors.com';
 
-interface Row {
-  id: string;
-  user_id: string;
-  rmp_id: number;
-  name: string;
-  school: string;
-  nudges_sent: number;
-  last_nudged_at: string | null;
-  terms: { label: string; end_date: string };
-}
-
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-async function renderEmail(userId: string, rows: Row[]) {
+async function renderEmail(userId: string, rows: NudgeRow[]) {
   const links = await Promise.all(
     rows.map(async (r) => {
       const [done, skip] = await Promise.all([confirmUrl('done', r.id), confirmUrl('skip', r.id)]);
@@ -103,57 +93,92 @@ Deno.serve(async (req) => {
   const db = adminClient();
   const today = new Date().toISOString().slice(0, 10);
 
-  const { data, error } = await db
-    .from('tracked_professors')
-    .select('id,user_id,rmp_id,name,school,nudges_sent,last_nudged_at,terms!inner(label,end_date)')
-    .eq('status', 'waiting')
-    .lt('nudges_sent', MAX_NUDGES)
-    .lte('terms.end_date', today);
-  if (error) return new Response(error.message, { status: 500 });
+  try {
+    const result = await runNudges(
+      {
+        async loadWaiting(afterId) {
+          let q = db
+            .from('tracked_professors')
+            .select('id,user_id,rmp_id,name,school,nudges_sent,last_nudged_at,terms!inner(label,end_date)')
+            .eq('status', 'waiting')
+            .lt('nudges_sent', MAX_NUDGES)
+            .lte('terms.end_date', today)
+            .order('id')
+            .limit(1000);
+          if (afterId) q = q.gt('id', afterId);
+          const { data, error } = await q;
+          if (error) throw error;
+          return data as unknown as NudgeRow[];
+        },
 
-  const due = (data as unknown as Row[]).filter((r) => isDue(r.terms.end_date, r.nudges_sent, r.last_nudged_at, today));
-  const byUser = Map.groupBy(due, (r) => r.user_id);
+        async unsubscribed(userIds) {
+          const { data, error } = await db
+            .from('user_settings')
+            .select('user_id')
+            .eq('unsubscribed', true)
+            .in('user_id', userIds);
+          if (error) throw error;
+          return data.map((u) => u.user_id);
+        },
 
-  // If this lookup fails we must not fall back to emailing everyone, unsubscribed users included.
-  const { data: unsubbed, error: unsubErr } = await db.from('user_settings').select('user_id').eq('unsubscribed', true);
-  if (unsubErr) return new Response(unsubErr.message, { status: 500 });
-  const skipUsers = new Set((unsubbed ?? []).map((u) => u.user_id));
+        async emailOf(userId) {
+          const { data, error } = await db.auth.admin.getUserById(userId);
+          if (error) throw error;
+          return data.user?.email;
+        },
 
-  let sent = 0;
-  const failures: string[] = [];
-  for (const [userId, rows] of byUser) {
-    if (skipUsers.has(userId)) continue;
-    const { data: u } = await db.auth.admin.getUserById(userId);
-    const to = u?.user?.email;
-    if (!to) continue;
+        async claim(row, at) {
+          const { data, error } = await db
+            .from('tracked_professors')
+            .update({ nudges_sent: row.nudges_sent + 1, last_nudged_at: at })
+            .match({ id: row.id, nudges_sent: row.nudges_sent, status: 'waiting' })
+            .select('id');
+          if (error) throw error;
+          return data.length > 0;
+        },
 
-    const { subject, html, text, oneClickUnsub } = await renderEmail(userId, rows);
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${Deno.env.get('RESEND_API_KEY')}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: Deno.env.get('MAIL_FROM'),
-        to,
-        subject,
-        text,
-        ...(SEND_HTML ? { html } : {}),
-        headers: { 'List-Unsubscribe': `<${oneClickUnsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
-      }),
-    });
-    if (!res.ok) {
-      failures.push(`${userId}: ${res.status}`);
-      continue;
-    }
-    sent++;
-    const now = new Date().toISOString();
-    const updates = await Promise.all(
-      rows.map((r) =>
-        db.from('tracked_professors').update({ nudges_sent: r.nudges_sent + 1, last_nudged_at: now }).eq('id', r.id),
-      ),
+        async release(row, at) {
+          const { error } = await db
+            .from('tracked_professors')
+            .update({ nudges_sent: row.nudges_sent, last_nudged_at: row.last_nudged_at })
+            .match({ id: row.id, nudges_sent: row.nudges_sent + 1, last_nudged_at: at });
+          if (error) throw error;
+        },
+
+        async compose(userId, to, rows) {
+          const { subject, html, text, oneClickUnsub } = await renderEmail(userId, rows);
+          return JSON.stringify({
+            from: Deno.env.get('MAIL_FROM'),
+            to,
+            subject,
+            text,
+            ...(SEND_HTML ? { html } : {}),
+            headers: { 'List-Unsubscribe': `<${oneClickUnsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
+          });
+        },
+
+        async post(body, idempotencyKey) {
+          const res = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${Deno.env.get('RESEND_API_KEY')}`,
+              'Content-Type': 'application/json',
+              'Idempotency-Key': idempotencyKey,
+            },
+            body,
+            signal: AbortSignal.timeout(10_000),
+          });
+          await res.body?.cancel();
+          return res.status;
+        },
+      },
+      today,
     );
-    // The email went out but the bookkeeping didn't: surface it, since tomorrow's run would repeat this nudge.
-    updates.forEach((u, i) => u.error && failures.push(`update ${rows[i]!.id}: ${u.error.message}`));
+    if (result.failures.length || result.deferred) console.error('send-nudges:', JSON.stringify(result));
+    return Response.json({ today, ...result });
+  } catch (e) {
+    // Loading the list or the unsubscribes failed: nobody has been emailed.
+    console.error('send-nudges:', e);
+    return new Response((e as Error)?.message ?? String(e), { status: 500 });
   }
-
-  return Response.json({ today, due: due.length, emailsSent: sent, failures });
 });

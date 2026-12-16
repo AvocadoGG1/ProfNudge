@@ -86,7 +86,10 @@ KEY="$(node -e "
   if (!pick) { console.error('Could not find a publishable/anon key'); process.exit(1); }
   console.log(pick.api_key ?? pick.apiKey ?? pick.key);
 " "$TMP/keys.json")"
-printf 'VITE_SUPABASE_URL=%s\nVITE_SUPABASE_ANON_KEY=%s\n' "$URL" "$KEY" > extension/.env
+# Keep any other settings already there, such as VITE_SUPPORT_URL.
+touch extension/.env
+{ grep -vE '^VITE_SUPABASE_(URL|ANON_KEY)=' extension/.env || true; } > "$TMP/extension.env"
+printf 'VITE_SUPABASE_URL=%s\nVITE_SUPABASE_ANON_KEY=%s\n' "$URL" "$KEY" | cat - "$TMP/extension.env" > extension/.env
 echo "Wrote extension/.env (the publishable key is meant to ship in the extension)."
 
 step "Done. Three things left in the dashboards:"

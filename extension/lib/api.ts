@@ -15,8 +15,14 @@ const extensionStorage: SupportedStorage = {
   },
 };
 
+/** Supabase's default key, spelled out so storedUser() can read the session. Changing it signs everyone out. */
+const SESSION_KEY = `sb-${new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split('.')[0]}-auth-token`;
+
 export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY, {
+  // State changes run one at a time, so a stalled request must not hold up the rest.
+  global: { fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(15_000) }) },
   auth: {
+    storageKey: SESSION_KEY,
     storage: extensionStorage,
     persistSession: true,
     autoRefreshToken: true,
@@ -25,7 +31,16 @@ export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.m
   },
 });
 
-export async function currentUser() {
+type SessionUser = { id: string; email?: string };
+
+/** The signed-in user, read straight from storage: instant, and works offline with an expired token. */
+export async function storedUser(): Promise<SessionUser | null> {
+  const raw = await extensionStorage.getItem(SESSION_KEY);
+  return raw ? ((JSON.parse(raw) as { user?: SessionUser }).user ?? null) : null;
+}
+
+/** The signed-in user with a usable token. May go to the network to refresh it; null if that fails. */
+export async function currentUser(): Promise<SessionUser | null> {
   const { data } = await supabase.auth.getSession();
   return data.session?.user ?? null;
 }
@@ -46,6 +61,11 @@ export async function verifyCode(email: string, code: string) {
   if (error) throw new Error(/expired|invalid/i.test(error.message) ? 'That code is wrong or expired. Check it, or send a new one.' : error.message);
 }
 
+export async function signOut() {
+  await supabase.auth.signOut({ scope: 'local' });
+}
+
+/** Save a term, replacing the server's end date. */
 export async function upsertTerm(userId: string, t: Term) {
   const { error } = await supabase
     .from('terms')
@@ -53,7 +73,16 @@ export async function upsertTerm(userId: string, t: Term) {
   if (error) throw error;
 }
 
-export async function upsertProfessor(userId: string, p: TrackedProfessor) {
+/** Make sure a term exists, keeping the server's copy if there is one. */
+export async function insertTerm(userId: string, t: Term) {
+  const { error } = await supabase
+    .from('terms')
+    .upsert({ user_id: userId, term_key: t.key, label: t.label, end_date: t.endDate }, { ignoreDuplicates: true });
+  if (error) throw error;
+}
+
+/** Add a professor, keeping the server's row (and its done/skipped status) if there is one. */
+export async function insertProfessor(userId: string, p: TrackedProfessor) {
   const { error } = await supabase.from('tracked_professors').upsert(
     {
       user_id: userId,
@@ -63,7 +92,7 @@ export async function upsertProfessor(userId: string, p: TrackedProfessor) {
       term_key: p.termKey,
       status: p.status,
     },
-    { onConflict: 'user_id,rmp_id,term_key' },
+    { onConflict: 'user_id,rmp_id,term_key', ignoreDuplicates: true },
   );
   if (error) throw error;
 }
@@ -76,11 +105,11 @@ export async function deleteProfessor(userId: string, rmpId: number, termKey: st
   if (error) throw error;
 }
 
-export async function markDoneRemote(userId: string, rmpId: number) {
+export async function markDoneRemote(userId: string, rmpId: number, termKey: string) {
   const { error } = await supabase
     .from('tracked_professors')
     .update({ status: 'done' })
-    .match({ user_id: userId, rmp_id: rmpId, status: 'waiting' });
+    .match({ user_id: userId, rmp_id: rmpId, term_key: termKey, status: 'waiting' });
   if (error) throw error;
 }
 
@@ -108,5 +137,5 @@ export async function fetchRemote(): Promise<{ terms: Term[]; professors: Tracke
 export async function deleteAccount() {
   const { error } = await supabase.rpc('delete_my_account');
   if (error) throw error;
-  await supabase.auth.signOut({ scope: 'local' });
+  await signOut();
 }

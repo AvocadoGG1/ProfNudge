@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { findScheduleMatches } from './paste-ui';
 import { fetchRoster, parseSchoolLink, RMP_GRAPHQL, schoolById, searchSchools, searchTeachers } from './rmp';
 import { getRoster, isFresh } from './roster';
+import { findScheduleMatches } from './schedule-match';
 import type { RosterProf } from './types';
 
 const school = { id: 'U2Nob29sLTE1Nw==', legacyId: 157, name: 'Test State', city: 'Test City', state: 'CA' };

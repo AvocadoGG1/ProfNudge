@@ -94,8 +94,8 @@ function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: strin
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-function setChecked(el: HTMLInputElement | null, want: boolean) {
-  if (el && el.checked !== want) el.click();
+function setChecked(el: HTMLInputElement, want: boolean) {
+  if (el.checked !== want) el.click();
 }
 
 /** Open a react-select combobox and return its option elements. */
@@ -150,7 +150,11 @@ export async function fillForm(doc: Document, d: ReviewDraft): Promise<string[]>
   if (d.course) {
     if (!(await chooseOption(doc, 'class', d.course))) missed.push(`course "${d.course}"`);
   }
-  if (d.online !== undefined) setChecked(byName('online'), d.online);
+  if (d.online !== undefined) {
+    const el = byName('online');
+    if (el) setChecked(el, d.online);
+    else if (d.online) missed.push('online course');
+  }
 
   for (const [field, val] of [['rating', d.quality], ['difficulty', d.difficulty]] as const) {
     if (val === undefined) continue;

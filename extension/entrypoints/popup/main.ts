@@ -10,6 +10,9 @@ const bottom = h('div');
 const paste = createPastePanel((msg) => act(msg, false));
 app.append(top, paste.element, bottom);
 let error = '';
+// What each part last showed, so a re-render leaves unchanged parts (and what's typed in them) alone.
+let shownTop = '';
+let shownBottom = '';
 
 // Optional "Support ProfNudge" link (Buy Me a Coffee, Ko-fi, GitHub Sponsors...). Hidden when unset.
 const supportUrl: string | undefined = import.meta.env.VITE_SUPPORT_URL;
@@ -27,7 +30,24 @@ function versionLabel() {
   return `v${browser.runtime.getManifest().version} · ${import.meta.env.DEV ? 'dev' : 'release'} · built ${built}`;
 }
 
-function render(st: AppState) {
+/** `background`: nobody asked for this render, so it must not take focus away. */
+function render(st: AppState, background = false) {
+  const focused = document.activeElement;
+  const topKey = JSON.stringify([st.email, st.pendingEmail, error]);
+  if (topKey !== shownTop) {
+    shownTop = topKey;
+    renderTop(st);
+  }
+  const bottomKey = JSON.stringify([st.email, st.terms, st.professors]);
+  if (bottomKey !== shownBottom && !(background && bottom.contains(focused))) {
+    shownBottom = bottomKey;
+    renderBottom(st);
+  }
+  // Updating the paste panel rebuilds its buttons and checkboxes, but not its text fields.
+  if (!(background && paste.element.contains(focused) && !focused?.matches('textarea, input[type=search]'))) paste.update(st);
+}
+
+function renderTop(st: AppState) {
   const header = h(
     'header',
     {},
@@ -36,7 +56,10 @@ function render(st: AppState) {
   );
 
   const account = st.email ? null : signInSection(st);
+  top.replaceChildren(header, ...(account ? [account] : []), ...(error ? [h('div', { class: 'err' }, error)] : []));
+}
 
+function renderBottom(st: AppState) {
   const terms = [...st.terms].sort((a, b) => b.endDate.localeCompare(a.endDate));
   const sections = terms
     .map((t) => {
@@ -93,8 +116,6 @@ function render(st: AppState) {
       )
     : null;
 
-  top.replaceChildren(header, ...(account ? [account] : []), ...(error ? [h('div', { class: 'err' }, error)] : []));
-  paste.update(st);
   const support = supportUrl
     ? h(
         'div',
@@ -141,4 +162,10 @@ function signInSection(st: AppState) {
   return h('section', {}, h('div', { class: 'muted' }, 'Sign in with your email to get reminders when your term ends.'), form);
 }
 
-act({ type: 'getState' });
+/** Show local state right away, then catch up with the server. Staying offline is fine, so failures stay quiet. */
+async function start() {
+  await act({ type: 'getState' });
+  const r = await send({ type: 'sync' });
+  if (r.state) render(r.state, true);
+}
+start().catch(console.warn);

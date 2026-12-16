@@ -89,7 +89,7 @@ export async function mountReviewPanel(prof: TrackedProfessor) {
     return h('div', { class: 'prompt' }, h('span', {}, p.starter), inp);
   });
 
-  const status = h('div');
+  const status = h('div', { role: 'status' });
   const fillBtn = h('button', { class: 'btn btn-primary', type: 'button' }, 'Fill the RMP form ↓');
   const noop = () => {};
 
@@ -131,7 +131,8 @@ export async function mountReviewPanel(prof: TrackedProfessor) {
     h('div', { class: 'footer' }, fillBtn, status),
   );
 
-  const fab = h('button', { class: 'btn btn-primary fab', onclick: () => restore() }, `✏️ Review ${prof.name}`);
+  const fabLabel = `✏️ Review ${prof.name}`;
+  const fab = h('button', { class: 'btn btn-primary fab', onclick: () => restore() }, fabLabel);
   const minimize = () => panel.replaceWith(fab);
   const restore = () => fab.replaceWith(panel);
 
@@ -152,13 +153,29 @@ export async function mountReviewPanel(prof: TrackedProfessor) {
       comment: comment.value,
     };
     fillBtn.disabled = true;
-    const missed = await fillForm(document, draft);
-    fillBtn.disabled = false;
-    status.replaceChildren(
-      missed.length
-        ? h('div', { class: 'err' }, `Filled most fields. Please set these by hand: ${missed.join(', ')}.`)
-        : h('div', { class: 'ok' }, 'Form filled. Check it, then click Submit Rating on the page.'),
-    );
+    status.replaceChildren();
+    fab.textContent = fabLabel;
+    let problem = '';
+    try {
+      const missed = await fillForm(document, draft);
+      if (missed.length) {
+        problem = `Some fields couldn't be filled. Please set these by hand: ${missed.join(', ')}. Then click Submit Rating on the page.`;
+      }
+    } catch (e) {
+      console.warn('[ProfNudge]', e);
+      problem = 'Something went wrong while filling the form. Try again, or fill in the rest by hand.';
+    } finally {
+      fillBtn.disabled = false;
+    }
+    if (problem) {
+      status.replaceChildren(h('div', { class: 'err' }, problem));
+      restore(); // in case the student minimized the panel while it was filling
+      status.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    status.replaceChildren(h('div', { class: 'ok' }, 'Form filled. Check it, then click Submit Rating on the page.'));
+    // The panel's own status is hidden once minimized, so the button carries the confirmation.
+    fab.textContent = '✓ Form filled. Check it, then click Submit Rating';
     minimize();
   });
 

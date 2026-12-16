@@ -55,7 +55,10 @@ export function chips<T extends string>(options: readonly T[], selected: Set<T>,
   const wrap = h('div', { class: 'row' });
   for (const o of options) {
     const b = h('button', { type: 'button', class: 'chip' }, o);
-    const sync = () => b.classList.toggle('on', selected.has(o));
+    const sync = () => {
+      b.classList.toggle('on', selected.has(o));
+      b.setAttribute('aria-pressed', String(selected.has(o)));
+    };
     b.addEventListener('click', () => {
       if (selected.has(o)) selected.delete(o);
       else if (max === 1) {

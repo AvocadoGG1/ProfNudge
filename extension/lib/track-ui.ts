@@ -1,18 +1,25 @@
 import { send } from './messaging';
 import { readProfessorPage, trackButtonAnchor } from './rmp';
 import { termChoices } from './terms';
-import type { AppState, Term } from './types';
+import type { AppState, Status, Term } from './types';
 import { h, mountShadow } from './ui';
 
 const HOST_ID = 'profnudge-track';
 
 const CSS = `
-.wrap { margin: 12px 0; }
+.wrap { margin: 12px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.btn-inactive { background: #eee; color: #555; }
 .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; z-index: 2147483647; padding: 16px; }
 .card { width: 100%; max-width: 380px; }
 h2 { margin: 0 0 4px; font-size: 18px; }
 .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 `;
+
+const STATUS_TEXT: Record<Status, string> = {
+  waiting: '✓ Tracked for',
+  done: '✓ Reviewed for',
+  skipped: 'Skipped for',
+};
 
 /** Inject the Track button on a professor page. Safe to call repeatedly. */
 export async function mountTrackButton(rmpId: number) {
@@ -32,16 +39,46 @@ export async function mountTrackButton(rmpId: number) {
   root.append(wrap);
 
   const render = (st: AppState) => {
-    const tracked = st.professors.find((p) => p.rmpId === rmpId);
-    wrap.replaceChildren(
-      tracked
-        ? h('button', { class: 'btn btn-tracked', title: 'Manage in the ProfNudge popup' }, `✓ Tracked for ${termLabel(st, tracked.termKey)}`)
-        : h('button', { class: 'btn btn-primary', onclick: () => openDialog(root, st, { rmpId, ...info }, render) }, '🔔 Track — remind me to review'),
-    );
+    // Past terms don't count: the student may be taking this professor again.
+    const untracked: Term[] = [];
+    const statuses: HTMLElement[] = [];
+    for (const term of termChoices()) {
+      const tracked = st.professors.find((p) => p.rmpId === rmpId && p.termKey === term.key);
+      if (!tracked) {
+        untracked.push(term);
+        continue;
+      }
+      const style = tracked.status === 'skipped' ? 'btn-inactive' : 'btn-tracked';
+      statuses.push(h('span', { class: `btn ${style}`, title: 'Manage in the ProfNudge popup' }, `${STATUS_TEXT[tracked.status]} ${term.label}`));
+    }
+    const open = () => openDialog(root, st, untracked, { rmpId, ...info }, render);
+    wrap.replaceChildren(...statuses);
+    if (untracked.length) {
+      wrap.append(
+        statuses.length
+          ? h('button', { class: 'btn btn-ghost', onclick: open }, 'Track another term')
+          : h('button', { class: 'btn btn-primary', onclick: open }, '🔔 Track — remind me to review'),
+      );
+    }
   };
 
-  const r = await send({ type: 'getState' });
-  if (r.state) render(r.state);
+  // On failure the host stays and offers a retry. Removing it would trigger the content script's
+  // MutationObserver and remount in a loop.
+  const load = async () => {
+    let st: AppState | undefined;
+    try {
+      st = (await send({ type: 'getState' })).state;
+    } catch (e) {
+      console.warn('[ProfNudge]', e);
+    }
+    if (st) render(st);
+    else wrap.replaceChildren(h('button', { class: 'btn btn-ghost', onclick: retry }, "ProfNudge couldn't load. Try again"));
+  };
+  const retry = (e: Event) => {
+    (e.currentTarget as HTMLButtonElement).disabled = true;
+    void load();
+  };
+  await load();
 }
 
 /** Second step of the Track dialog for a signed-out student: type the emailed code. */
@@ -85,17 +122,13 @@ function showCodeStep(
   code.focus();
 }
 
-function termLabel(st: AppState, key: string) {
-  return st.terms.find((t) => t.key === key)?.label ?? key;
-}
-
 function openDialog(
   root: ShadowRoot,
   st: AppState,
+  choices: Term[], // terms this professor isn't tracked for yet; never empty
   prof: { rmpId: number; name: string; school: string },
   done: (st: AppState) => void,
 ) {
-  const choices = termChoices();
   // Prefer an end date the student already set for that term.
   for (const c of choices) {
     const known = st.terms.find((t) => t.key === c.key);

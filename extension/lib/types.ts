@@ -65,7 +65,9 @@ export interface TrackManyItem {
 
 /** Messages content scripts / popup send to the background worker. */
 export type Msg =
-  | { type: 'getState' }
+  | { type: 'getState' } // local state, without waiting for the server
+  /** Sync with the server, then reply with the state (local if offline). Skipped if one was tried within maxAgeMs. */
+  | { type: 'sync'; maxAgeMs?: number }
   | { type: 'track'; prof: { rmpId: number; name: string; school: string }; term: Term; email?: string }
   | { type: 'trackMany'; profs: TrackManyItem[]; term: Term }
   | { type: 'untrack'; rmpId: number; termKey: string }

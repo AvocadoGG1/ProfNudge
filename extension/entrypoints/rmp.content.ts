@@ -3,35 +3,53 @@ import { isAddRatingForm, professorIdFromPath } from '@/lib/rmp';
 import { mountReviewPanel } from '@/lib/review-ui';
 import { mountTrackButton } from '@/lib/track-ui';
 
+/** Professor pages refresh local state in the background, at most this often. */
+const SYNC_EVERY_MS = 10 * 60_000;
+/** How long the add-rating page waits for the server before trusting local state. */
+const SYNC_WAIT_MS = 4000;
+
+/** State after a sync (it knows email Done/Skip clicks), or local state if the server is slow or unreachable. */
+function freshState() {
+  const local = new Promise<void>((resolve) => setTimeout(resolve, SYNC_WAIT_MS)).then(() => send({ type: 'getState' }));
+  return Promise.race([send({ type: 'sync' }), local]);
+}
+
 export default defineContentScript({
   matches: ['https://www.ratemyprofessors.com/*'],
   runAt: 'document_idle',
   main(ctx) {
     let busy = false;
-    // Add-rating path already looked up. getState syncs with the server, so ask once per page.
+    // Path already synced (professor page) or looked up (add-rating page), so each page asks once.
     let checkedPath: string | null = null;
 
     const route = async () => {
       if (busy) return;
       busy = true;
+      const path = location.pathname;
       try {
-        const id = professorIdFromPath(location.pathname);
+        const id = professorIdFromPath(path);
         if (id === null) {
           document.getElementById('profnudge-track')?.remove();
           document.getElementById('profnudge-review')?.remove();
           checkedPath = null;
           return;
         }
-        if (location.pathname.startsWith('/professor/')) {
+        if (path.startsWith('/professor/')) {
           await mountTrackButton(id);
-        } else if (checkedPath !== location.pathname && isAddRatingForm(document)) {
-          checkedPath = location.pathname;
-          const r = await send({ type: 'getState' });
+          if (checkedPath !== path) {
+            checkedPath = path;
+            void send({ type: 'sync', maxAgeMs: SYNC_EVERY_MS }).catch(() => {});
+          }
+        } else if (checkedPath !== path && isAddRatingForm(document)) {
+          checkedPath = path;
+          const r = await freshState();
+          if (location.pathname !== path) return;
           const prof = r.state?.professors.find((p) => p.rmpId === id && p.status === 'waiting');
           if (prof) await mountReviewPanel(prof);
         }
       } finally {
         busy = false;
+        if (location.pathname !== path) schedule(); // navigated while we were busy
       }
     };
 

@@ -32,7 +32,7 @@ Existing open-source RMP extensions are all *read-side* (show ratings while you 
 
 ### 2. Nudge
 - A daily Supabase cron job calls the `send-nudges` Edge Function.
-- For each tracked professor still `waiting`, nudges are due at **term end, +7 days, +21 days** (max 3).
+- For each tracked professor still `waiting`, nudges are due **1, 8 and 22 days after the term end date** (max 3).
 - **One email per user per run**, listing every professor due, each with a *Review now* link to RMP's add-rating page plus *Already reviewed* / *Skip* links. Global *Unsubscribe* in the footer.
 
 ### 3. Review

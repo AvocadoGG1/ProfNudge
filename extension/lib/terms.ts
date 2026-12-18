@@ -1,5 +1,23 @@
 import type { Term } from './types';
 
+export const TERM_END_MIN = '2000-01-01';
+export const TERM_END_MAX = '2100-12-31';
+export const TERM_END_RANGE_ERROR = 'Pick a date between 2000 and 2100.';
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** True when `value` is a real YYYY-MM-DD calendar date within the server's 2000–2100 range. */
+export function isValidTermEndDate(value: string): boolean {
+  const m = ISO_DATE.exec(value);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() + 1 !== month || d.getUTCDate() !== day) return false;
+  return value >= TERM_END_MIN && value <= TERM_END_MAX;
+}
+
 type Season = 'spring' | 'summer' | 'fall';
 
 /** Typical US term end dates (month is 1-based). Students edit these per term. */

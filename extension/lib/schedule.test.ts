@@ -6,15 +6,17 @@ import { isRatingMutation } from './rmp';
 describe('isDue', () => {
   const end = '2026-12-15';
 
-  it('sends the first nudge on the end date, not before', () => {
+  it('sends the first nudge the day after the end date, not on or before it', () => {
     expect(isDue(end, 0, null, '2026-12-14')).toBe(false);
-    expect(isDue(end, 0, null, '2026-12-15')).toBe(true);
+    expect(isDue(end, 0, null, '2026-12-15')).toBe(false);
+    expect(isDue(end, 0, null, '2026-12-16')).toBe(true);
   });
 
   it('follows the offsets when the cron runs every day', () => {
-    expect(isDue(end, 1, '2026-12-15T16:00:00+00:00', '2026-12-21')).toBe(false);
-    expect(isDue(end, 1, '2026-12-15T16:00:00+00:00', '2026-12-22')).toBe(true);
-    expect(isDue(end, 2, '2026-12-22T16:00:00+00:00', '2027-01-05')).toBe(true);
+    expect(isDue(end, 1, '2026-12-16T16:00:00+00:00', '2026-12-22')).toBe(false);
+    expect(isDue(end, 1, '2026-12-16T16:00:00+00:00', '2026-12-23')).toBe(true);
+    expect(isDue(end, 2, '2026-12-23T16:00:00+00:00', '2027-01-05')).toBe(false);
+    expect(isDue(end, 2, '2026-12-23T16:00:00+00:00', '2027-01-06')).toBe(true);
   });
 
   it('spaces out catch-up nudges for a professor tracked late', () => {

@@ -1,5 +1,5 @@
-/** Nudges go out at term end, +7 days and +21 days. */
-export const NUDGE_OFFSETS = [0, 7, 21];
+/** Nudges go out the day after term end (+1), +8 days and +22 days. */
+export const NUDGE_OFFSETS = [1, 8, 22];
 export const MAX_NUDGES = NUDGE_OFFSETS.length;
 
 /** Never email about the same professor twice within this many days, even when catching up. */

@@ -14,14 +14,16 @@ import {
 import { courseKey, STATE_KEY, type AppState, type TrackedProfessor } from './types';
 import { chips, h, mountShadow } from './ui';
 
-const HOST_ID = 'profnudge-review';
+export const REVIEW_HOST_ID = 'profnudge-review';
+export const SUBMIT_DISMISS_MS = 2500;
+const SUBMITTED_TEXT = '✓ Thanks, marked as reviewed.';
 
 const CSS = `
 .panel { position: fixed; top: 80px; right: 16px; width: 380px; max-width: calc(100vw - 32px); max-height: calc(100vh - 100px);
   overflow: auto; z-index: 2147483646; }
-.head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 h2 { margin: 0; font-size: 17px; }
-.x { background: none; border: 0; font-size: 20px; color: #666; }
+.x { background: none; border: 0; font-size: 20px; color: #666; line-height: 1; }
 .prompt { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
 .prompt span { font-size: 13px; color: #333; white-space: nowrap; }
 .counter { text-align: right; }
@@ -32,22 +34,51 @@ h2 { margin: 0; font-size: 17px; }
 const YN: readonly YesNo[] = ['Yes', 'No'];
 const SCALE = ['1', '2', '3', '4', '5'] as const;
 
-/** Show the review panel on RMP's add-rating page for a tracked professor. */
-export async function mountReviewPanel(prof: TrackedProfessor) {
-  if (document.getElementById(HOST_ID)?.dataset.rmpId === String(prof.rmpId)) return;
-  document.getElementById(HOST_ID)?.remove();
+let activeCleanup: (() => void) | null = null;
 
-  const host = h('div', { id: HOST_ID });
+/** Remove the review panel (if mounted) and clean up its listeners and timers. */
+export function unmountReviewPanel() {
+  activeCleanup?.();
+  activeCleanup = null;
+  document.getElementById(REVIEW_HOST_ID)?.remove();
+}
+
+/** Show the review panel on RMP's add-rating page for a tracked professor. */
+export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: string) {
+  const existing = document.getElementById(REVIEW_HOST_ID);
+  if (existing?.dataset.rmpId === String(prof.rmpId) && existing.dataset.termKey === prof.termKey) return;
+  unmountReviewPanel();
+
+  const host = h('div', { id: REVIEW_HOST_ID });
   host.dataset.rmpId = String(prof.rmpId);
+  host.dataset.termKey = prof.termKey;
   document.body.append(host);
   const root = mountShadow(host, CSS);
+
+  const ac = new AbortController();
+  let submitWaitAc: AbortController | null = null;
+  let removeTimer: ReturnType<typeof setTimeout> | undefined;
+  let submitted = false;
+  const cleanup = () => {
+    clearTimeout(removeTimer);
+    removeTimer = undefined;
+    submitWaitAc?.abort();
+    submitWaitAc = null;
+    ac.abort();
+    host.remove();
+    if (activeCleanup === cleanup) activeCleanup = null;
+  };
+  activeCleanup = cleanup;
 
   // The content script already selected a waiting term. Read its local course without syncing again.
   const [courses, stored] = await Promise.all([
     readCourseOptions(document),
     browser.storage.local.get(STATE_KEY).catch(console.warn),
   ]);
-  const local = stored?.[STATE_KEY] as Pick<AppState, 'courses'> | undefined;
+  if (ac.signal.aborted || !host.isConnected) return;
+
+  const local = stored?.[STATE_KEY] as Pick<AppState, 'courses' | 'terms'> | undefined;
+  const displayTerm = termLabel ?? local?.terms?.find((t) => t.key === prof.termKey)?.label;
 
   // Draft state
   const quality = new Set<string>();
@@ -93,13 +124,21 @@ export async function mountReviewPanel(prof: TrackedProfessor) {
   const fillBtn = h('button', { class: 'btn btn-primary', type: 'button' }, 'Fill the RMP form ↓');
   const noop = () => {};
 
+  const titleBlock = () =>
+    h(
+      'div',
+      {},
+      h('h2', {}, `Review ${prof.name}`),
+      displayTerm ? h('div', { class: 'muted' }, displayTerm) : null,
+    );
+
   const panel = h(
     'div',
     { class: 'card panel' },
     h(
       'div',
       { class: 'head' },
-      h('h2', {}, `Review ${prof.name}`),
+      titleBlock(),
       h('button', { class: 'x', title: 'Minimize', onclick: () => minimize() }, '–'),
     ),
     h('div', { class: 'muted' }, 'About a minute. Nothing here is sent to ProfNudge — it only fills the form on this page.'),
@@ -132,9 +171,28 @@ export async function mountReviewPanel(prof: TrackedProfessor) {
   );
 
   const fabLabel = `✏️ Review ${prof.name}`;
-  const fab = h('button', { class: 'btn btn-primary fab', onclick: () => restore() }, fabLabel);
+  const fab = h('button', { class: 'btn btn-primary fab', onclick: () => (submitted ? cleanup() : restore()) }, fabLabel);
   const minimize = () => panel.replaceWith(fab);
   const restore = () => fab.replaceWith(panel);
+
+  const showSubmitted = () => {
+    if (fab.isConnected) {
+      fab.textContent = SUBMITTED_TEXT;
+      fab.className = 'btn btn-tracked fab';
+      fab.setAttribute('role', 'status');
+    } else {
+      panel.replaceChildren(
+        h(
+          'div',
+          { class: 'head' },
+          titleBlock(),
+          h('button', { class: 'x', title: 'Close', onclick: () => cleanup() }, '×'),
+        ),
+        h('div', { class: 'ok', role: 'status' }, SUBMITTED_TEXT),
+      );
+    }
+    removeTimer = setTimeout(() => cleanup(), SUBMIT_DISMISS_MS);
+  };
 
   const one = <T>(s: Set<T>) => [...s][0];
 
@@ -167,6 +225,7 @@ export async function mountReviewPanel(prof: TrackedProfessor) {
     } finally {
       fillBtn.disabled = false;
     }
+    if (ac.signal.aborted || submitted) return;
     if (problem) {
       status.replaceChildren(h('div', { class: 'err' }, problem));
       restore(); // in case the student minimized the panel while it was filling
@@ -180,31 +239,32 @@ export async function mountReviewPanel(prof: TrackedProfessor) {
   });
 
   // Mark done when the student's own Submit succeeds.
-  watchSubmit();
-
-  root.append(panel);
-}
-
-/**
- * One document-level listener for the tab's lifetime. RMP is a single-page app, so the student
- * can move on to another professor's form without a reload: read the professor from the panel
- * mounted at click time instead of capturing the first one.
- */
-let watching = false;
-function watchSubmit() {
-  if (watching) return;
-  watching = true;
   document.addEventListener(
     'click',
     async (e) => {
+      if (submitted) return;
+      if (!host.isConnected) {
+        cleanup();
+        return;
+      }
       const btn = findSubmitButton(document);
       if (!btn || !(e.target instanceof Node) || !btn.contains(e.target)) return;
-      const rmpId = Number(document.getElementById(HOST_ID)?.dataset.rmpId);
-      if (!rmpId) return;
-      if (await waitForSubmitSuccess(document)) {
-        await send({ type: 'markDone', rmpId });
+      submitWaitAc?.abort();
+      const waitAc = new AbortController();
+      submitWaitAc = waitAc;
+      if (!(await waitForSubmitSuccess(document, undefined, waitAc.signal))) return;
+      if (ac.signal.aborted || waitAc.signal.aborted || submitted) return;
+      submitted = true;
+      try {
+        await send({ type: 'markDone', rmpId: prof.rmpId, termKey: prof.termKey });
+      } catch (err) {
+        console.warn('[ProfNudge]', err);
       }
+      if (ac.signal.aborted || !host.isConnected) return;
+      showSubmitted();
     },
-    true,
+    { capture: true, signal: ac.signal },
   );
+
+  root.append(panel);
 }

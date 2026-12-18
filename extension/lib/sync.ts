@@ -214,15 +214,16 @@ export function createStore({ api, storage }: Deps) {
         break;
       }
 
-      case 'markDone':
-        for (const p of s.professors) {
-          if (p.rmpId !== msg.rmpId || p.status !== 'waiting') continue;
+      case 'markDone': {
+        const p = s.professors.find((x) => x.rmpId === msg.rmpId && x.termKey === msg.termKey && x.status === 'waiting');
+        if (p) {
           p.status = 'done';
           s.outbox.push({ type: 'done', userId: ownerOf(p.termKey, p.rmpId), rmpId: p.rmpId, termKey: p.termKey });
         }
         await storage.save(s);
         if (user) await sync(s);
         break;
+      }
 
       case 'signIn':
         await api.sendCode(msg.email);

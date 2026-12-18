@@ -90,4 +90,33 @@ describe('review panel', () => {
     expect([three, four].map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
     expect([three, four].map((b) => b.classList.contains('on'))).toEqual([false, true]);
   });
+
+  it('associates chip groups, sentence-starter inputs, and minimize button with accessible names', async () => {
+    mountRmpForm();
+    await mountReviewPanel(prof);
+
+    const groups = [...root().querySelectorAll<HTMLElement>('[role="group"]')];
+    expect(groups).toHaveLength(7);
+    const labelIds = groups.map((g) => g.getAttribute('aria-labelledby'));
+    expect(new Set(labelIds).size).toBe(7);
+    for (const group of groups) {
+      const id = group.getAttribute('aria-labelledby')!;
+      const label = root().getElementById(id);
+      expect(label).not.toBeNull();
+      expect(label!.textContent!.trim().length).toBeGreaterThan(0);
+      expect(group.querySelectorAll('button[aria-pressed]').length).toBeGreaterThan(0);
+    }
+
+    const promptInputs = [...root().querySelectorAll<HTMLInputElement>('.prompt input[type="text"]')];
+    expect(promptInputs.length).toBeGreaterThan(0);
+    for (const input of promptInputs) {
+      const ariaLabel = input.getAttribute('aria-label')?.trim() ?? '';
+      const associatedLabel = input.id ? root().querySelector(`label[for="${input.id}"]`)?.textContent?.trim() ?? '' : '';
+      expect(ariaLabel || associatedLabel).not.toBe('');
+    }
+
+    const minimizeBtn = root().querySelector<HTMLButtonElement>('.head button.x');
+    expect(minimizeBtn).not.toBeNull();
+    expect(minimizeBtn!.getAttribute('aria-label')).toBe('Minimize');
+  });
 });

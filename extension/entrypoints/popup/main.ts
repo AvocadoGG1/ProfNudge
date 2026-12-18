@@ -130,7 +130,15 @@ function renderBottom(st: AppState) {
 function signInSection(st: AppState) {
   if (st.pendingEmail) {
     const pending = st.pendingEmail;
-    const code = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '10', placeholder: 'Code', required: true });
+    const code = h('input', {
+      type: 'text',
+      inputmode: 'numeric',
+      autocomplete: 'one-time-code',
+      maxlength: '10',
+      placeholder: 'Code',
+      'aria-label': 'Verification code',
+      required: true,
+    });
     const form = h('form', {}, code, h('button', { class: 'primary', type: 'submit' }, 'Sign in'));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -153,7 +161,7 @@ function signInSection(st: AppState) {
       ),
     );
   }
-  const email = h('input', { type: 'email', placeholder: 'you@school.edu', required: true });
+  const email = h('input', { type: 'email', placeholder: 'you@school.edu', 'aria-label': 'Email address', required: true });
   const form = h('form', {}, email, h('button', { class: 'primary', type: 'submit' }, 'Email me a code'));
   form.addEventListener('submit', (e) => {
     e.preventDefault();

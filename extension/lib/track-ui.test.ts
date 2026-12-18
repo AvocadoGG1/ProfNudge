@@ -88,4 +88,94 @@ describe('track button', () => {
     wrapButton()!.click();
     await vi.waitFor(() => expect(wrapButton()!.textContent).toContain('remind me to review'));
   });
+
+  it('exposes dialog semantics, closes on Escape, cleans up listeners, and restores focus', async () => {
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+    await mount({});
+    const trigger = wrapButton()!;
+    trigger.focus();
+    trigger.click();
+
+    const dialog = root().querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.getAttribute('aria-modal')).toBe('true');
+    const titleId = dialog!.getAttribute('aria-labelledby');
+    expect(titleId).toBeTruthy();
+    expect(root().getElementById(titleId!)?.textContent).toContain('Ada Lovelace');
+    expect(dialog!.contains(root().activeElement)).toBe(true);
+
+    const keydownCall = addSpy.mock.calls.find(([type]) => type === 'keydown');
+    expect(keydownCall).toBeDefined();
+
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.dispatchEvent(esc);
+    expect(root().querySelector('.backdrop')).toBeNull();
+    expect(root().activeElement).toBe(trigger);
+    expect(removeSpy).toHaveBeenCalledWith('keydown', keydownCall![1]);
+  });
+
+  it('traps Tab and Shift+Tab focus within the open dialog', async () => {
+    await mount({});
+    wrapButton()!.click();
+
+    const dialog = root().querySelector<HTMLElement>('[role="dialog"]')!;
+    const select = dialog.querySelector<HTMLSelectElement>('select')!;
+    const dateInput = dialog.querySelector<HTMLInputElement>('input[type="date"]')!;
+    const submitBtn = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+    expect(root().activeElement).toBe(select);
+
+    const shiftTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    select.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(root().activeElement).toBe(submitBtn);
+
+    const tabAtEnd = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    submitBtn.dispatchEvent(tabAtEnd);
+    expect(tabAtEnd.defaultPrevented).toBe(true);
+    expect(root().activeElement).toBe(select);
+
+    dateInput.focus();
+    const tabInMiddle = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    dateInput.dispatchEvent(tabInMiddle);
+    expect(tabInMiddle.defaultPrevented).toBe(false);
+  });
+
+  it('keeps dialog label valid on the code step and restores focus on close', async () => {
+    sendMock.mockResolvedValueOnce({
+      ok: true,
+      state: { email: null, pendingEmail: null, terms: [], school: null, courses: {}, professors: [] },
+    });
+    await mountTrackButton(7);
+    const trigger = wrapButton()!;
+    trigger.focus();
+    trigger.click();
+
+    const dialog = root().querySelector<HTMLElement>('[role="dialog"]')!;
+    const emailInput = dialog.querySelector<HTMLInputElement>('input[type="email"]')!;
+    expect(root().activeElement).toBe(emailInput);
+    emailInput.value = 'student@example.edu';
+
+    sendMock.mockResolvedValueOnce({
+      ok: true,
+      state: {
+        email: null,
+        pendingEmail: 'student@example.edu',
+        terms: [],
+        school: null,
+        courses: {},
+        professors: [{ rmpId: 7, name: 'Ada Lovelace', school: 'Test State', termKey: 'fall-2026', status: 'waiting', nudgesSent: 0, synced: false }],
+      },
+    });
+    dialog.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+
+    await vi.waitFor(() => expect(root().getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('Check your email'));
+    const codeInput = dialog.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!;
+    expect(root().activeElement).toBe(codeInput);
+
+    codeInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(root().querySelector('.backdrop')).toBeNull();
+    expect(root().activeElement).toBe(wrapButton());
+  });
 });

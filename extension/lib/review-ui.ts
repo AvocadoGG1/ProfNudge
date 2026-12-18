@@ -22,8 +22,9 @@ const CSS = `
 .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 h2 { margin: 0; font-size: 17px; }
 .x { background: none; border: 0; font-size: 20px; color: #666; }
+.field-label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; color: #333; }
 .prompt { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
-.prompt span { font-size: 13px; color: #333; white-space: nowrap; }
+.prompt label { margin: 0; font-weight: 400; font-size: 13px; color: #333; white-space: nowrap; }
 .counter { text-align: right; }
 .footer { position: sticky; bottom: -20px; background: #fff; padding: 12px 0 0; margin-top: 12px; }
 .fab { position: fixed; right: 16px; bottom: 16px; z-index: 2147483646; }
@@ -60,13 +61,13 @@ export async function mountReviewPanel(prof: TrackedProfessor) {
   const answers: Record<string, string> = {};
   let commentEdited = false;
 
-  const courseInput = h('input', { type: 'text', list: 'pn-courses', placeholder: courses[0] ?? 'e.g. COMP 110' });
+  const courseInput = h('input', { id: 'pn-course', type: 'text', list: 'pn-courses', placeholder: courses[0] ?? 'e.g. COMP 110' });
   courseInput.value = local?.courses?.[courseKey(prof.rmpId, prof.termKey)] ?? '';
   const courseList = h('datalist', { id: 'pn-courses' }, ...courses.map((c) => h('option', { value: c })));
   const online = h('input', { type: 'checkbox' });
-  const grade = h('select', {}, h('option', { value: '' }, '—'), ...GRADES.map((g) => h('option', { value: g }, g)));
+  const grade = h('select', { id: 'pn-grade' }, h('option', { value: '' }, '—'), ...GRADES.map((g) => h('option', { value: g }, g)));
 
-  const comment = h('textarea', { rows: '5', maxlength: String(MAX_COMMENT) });
+  const comment = h('textarea', { id: 'pn-comment', rows: '5', maxlength: String(MAX_COMMENT) });
   const counter = h('div', { class: 'muted counter' });
   const updateCounter = () => (counter.textContent = `${comment.value.length}/${MAX_COMMENT}`);
   comment.addEventListener('input', () => {
@@ -81,17 +82,20 @@ export async function mountReviewPanel(prof: TrackedProfessor) {
   updateCounter();
 
   const promptRows = PROMPTS.map((p) => {
-    const inp = h('input', { type: 'text', placeholder: p.placeholder });
+    const id = `pn-prompt-${p.id}`;
+    const inp = h('input', { id, type: 'text', placeholder: p.placeholder });
     inp.addEventListener('input', () => {
       answers[p.id] = inp.value;
       recompose();
     });
-    return h('div', { class: 'prompt' }, h('span', {}, p.starter), inp);
+    return h('div', { class: 'prompt' }, h('label', { for: id }, p.starter), inp);
   });
 
   const status = h('div', { role: 'status' });
   const fillBtn = h('button', { class: 'btn btn-primary', type: 'button' }, 'Fill the RMP form ↓');
   const noop = () => {};
+  const chipGroup = (id: string, title: string, group: HTMLElement) =>
+    h('div', { role: 'group', 'aria-labelledby': id }, h('div', { id, class: 'field-label' }, title), group);
 
   const panel = h(
     'div',
@@ -100,39 +104,32 @@ export async function mountReviewPanel(prof: TrackedProfessor) {
       'div',
       { class: 'head' },
       h('h2', {}, `Review ${prof.name}`),
-      h('button', { class: 'x', title: 'Minimize', onclick: () => minimize() }, '–'),
+      h('button', { type: 'button', class: 'x', title: 'Minimize', 'aria-label': 'Minimize', onclick: () => minimize() }, '–'),
     ),
     h('div', { class: 'muted' }, 'About a minute. Nothing here is sent to ProfNudge — it only fills the form on this page.'),
-    h('label', {}, 'Course'),
+    h('label', { for: 'pn-course' }, 'Course'),
     courseInput,
     courseList,
     h('label', { style: 'font-weight:400' }, online, ' Online course'),
-    h('label', {}, 'Quality (1 awful – 5 awesome)'),
-    chips(SCALE, quality, 1, noop),
-    h('label', {}, 'Difficulty (1 easy – 5 very hard)'),
-    chips(SCALE, difficulty, 1, noop),
-    h('label', {}, 'Would you take them again?'),
-    chips(YN, again, 1, noop),
-    h('label', {}, 'Grade'),
+    chipGroup('pn-quality-label', 'Quality (1 awful – 5 awesome)', chips(SCALE, quality, 1, noop)),
+    chipGroup('pn-difficulty-label', 'Difficulty (1 easy – 5 very hard)', chips(SCALE, difficulty, 1, noop)),
+    chipGroup('pn-again-label', 'Would you take them again?', chips(YN, again, 1, noop)),
+    h('label', { for: 'pn-grade' }, 'Grade'),
     grade,
-    h('label', {}, 'Taken for credit?'),
-    chips(YN, credit, 1, noop),
-    h('label', {}, 'Textbook used?'),
-    chips(YN, books, 1, noop),
-    h('label', {}, 'Attendance mandatory?'),
-    chips(YN, attend, 1, noop),
-    h('label', {}, `Tags (up to ${MAX_TAGS})`),
-    chips(Object.keys(TAGS), tags, MAX_TAGS, noop),
-    h('label', {}, 'Finish these sentences (skip any)'),
+    chipGroup('pn-credit-label', 'Taken for credit?', chips(YN, credit, 1, noop)),
+    chipGroup('pn-books-label', 'Textbook used?', chips(YN, books, 1, noop)),
+    chipGroup('pn-attend-label', 'Attendance mandatory?', chips(YN, attend, 1, noop)),
+    chipGroup('pn-tags-label', `Tags (up to ${MAX_TAGS})`, chips(Object.keys(TAGS), tags, MAX_TAGS, noop)),
+    h('div', { class: 'field-label' }, 'Finish these sentences (skip any)'),
     ...promptRows,
-    h('label', {}, 'Your review (edit freely)'),
+    h('label', { for: 'pn-comment' }, 'Your review (edit freely)'),
     comment,
     counter,
     h('div', { class: 'footer' }, fillBtn, status),
   );
 
   const fabLabel = `✏️ Review ${prof.name}`;
-  const fab = h('button', { class: 'btn btn-primary fab', onclick: () => restore() }, fabLabel);
+  const fab = h('button', { type: 'button', class: 'btn btn-primary fab', onclick: () => restore() }, fabLabel);
   const minimize = () => panel.replaceWith(fab);
   const restore = () => fab.replaceWith(panel);
 

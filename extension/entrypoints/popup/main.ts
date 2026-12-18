@@ -1,76 +1,283 @@
-import { send, type Reply } from '@/lib/messaging';
-import { createPastePanel } from '@/lib/paste-ui';
-import { addRatingUrl, professorUrl } from '@/lib/rmp';
-import type { AppState, Msg } from '@/lib/types';
-import { h } from '@/lib/ui';
+import { send, type Reply } from '../../lib/messaging';
+import { createPastePanel } from '../../lib/paste-ui';
+import { addRatingUrl, professorUrl } from '../../lib/rmp';
+import { isValidTermEndDate, TERM_END_MAX, TERM_END_MIN, TERM_END_RANGE_ERROR } from '../../lib/terms';
+import { courseKey, type AppState, type Msg, type Term, type TrackedProfessor } from '../../lib/types';
+import { h } from '../../lib/ui';
 
-const app = document.getElementById('app')!;
-const top = h('div');
-const bottom = h('div');
-const paste = createPastePanel((msg) => act(msg, false));
-app.append(top, paste.element, bottom);
-let error = '';
-// What each part last showed, so a re-render leaves unchanged parts (and what's typed in them) alone.
-let shownTop = '';
-let shownBottom = '';
+export const UNDO_DELAY_MS = 5000;
 
 // Optional "Support ProfNudge" link (Buy Me a Coffee, Ko-fi, GitHub Sponsors...). Hidden when unset.
 const supportUrl: string | undefined = import.meta.env.VITE_SUPPORT_URL;
 
-async function act(msg: Msg, showError = true) {
-  const r: Reply = await send(msg);
-  if (showError) error = r.ok ? '' : r.error;
-  if (r.state) render(r.state);
-  return r;
+interface TermView {
+  section: HTMLElement;
+  label: HTMLElement;
+  end: HTMLInputElement;
+  hint: HTMLElement;
+  profsWrap: HTMLElement;
+  savedEndDate: string;
+  committedEndDate: string;
+  commit: (options?: { revertInvalid?: boolean }) => void;
+}
+
+interface PendingUntrack {
+  prof: TrackedProfessor;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+function buildTimeIso() {
+  return typeof __BUILD_TIME__ === 'string' ? __BUILD_TIME__ : new Date().toISOString();
 }
 
 /** "v0.1.0 · dev · built Nov 21, 11:48 AM": tells you which build is loaded. */
 function versionLabel() {
-  const built = new Date(__BUILD_TIME__).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const built = new Date(buildTimeIso()).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   return `v${browser.runtime.getManifest().version} · ${import.meta.env.DEV ? 'dev' : 'release'} · built ${built}`;
 }
 
-/** `background`: nobody asked for this render, so it must not take focus away. */
-function render(st: AppState, background = false) {
-  const focused = document.activeElement;
-  const topKey = JSON.stringify([st.email, st.pendingEmail, error]);
-  if (topKey !== shownTop) {
-    shownTop = topKey;
-    renderTop(st);
+export function mountPopup(app: HTMLElement) {
+  const top = h('div');
+  const bottom = h('div');
+  const termsList = h('div');
+  const emptyEl = h('div', { class: 'empty', hidden: true }, 'No professors tracked yet.');
+  const footerSlot = h('div');
+  const undoSlot = h('div');
+  const support = supportUrl
+    ? h(
+        'div',
+        { class: 'support' },
+        'ProfNudge is free. ',
+        h('a', { href: supportUrl, target: '_blank', rel: 'noopener' }, 'Support ProfNudge ♥'),
+      )
+    : null;
+  bottom.append(termsList, emptyEl, footerSlot, ...(support ? [support] : []), undoSlot);
+
+  const paste = createPastePanel((msg) => act(msg, false));
+  app.replaceChildren(top, paste.element, bottom);
+
+  let lastState: AppState | null = null;
+  let error = '';
+  // What each part last showed, so a re-render leaves unchanged parts (and what's typed in them) alone.
+  let shownTop = '';
+  let shownBottom = '';
+  let shownEmail: boolean | null = null;
+  let pendingUntrack: PendingUntrack | null = null;
+  const flushingUntracks = new Set<string>();
+  const termViews = new Map<string, TermView>();
+  let pendingReorder = false;
+
+  async function act(msg: Msg, showError = true) {
+    const r: Reply = await send(msg);
+    if (showError) error = r.ok ? '' : r.error;
+    if (r.state) render(r.state);
+    return r;
   }
-  const bottomKey = JSON.stringify([st.email, st.terms, st.professors]);
-  if (bottomKey !== shownBottom && !(background && bottom.contains(focused))) {
-    shownBottom = bottomKey;
-    renderBottom(st);
+
+  function isHiddenProf(p: TrackedProfessor) {
+    const key = courseKey(p.rmpId, p.termKey);
+    if (flushingUntracks.has(key)) return true;
+    return pendingUntrack !== null && courseKey(pendingUntrack.prof.rmpId, pendingUntrack.prof.termKey) === key;
   }
-  // Updating the paste panel rebuilds its buttons and checkboxes, but not its text fields.
-  if (!(background && paste.element.contains(focused) && !focused?.matches('textarea, input[type=search]'))) paste.update(st);
-}
 
-function renderTop(st: AppState) {
-  const header = h(
-    'header',
-    {},
-    h('div', {}, h('h1', {}, '🔔 ProfNudge'), h('div', { class: 'muted version', title: `Built ${new Date(__BUILD_TIME__).toLocaleString()}` }, versionLabel())),
-    h('span', { class: 'muted' }, st.email ?? 'Not signed in'),
-  );
+  function focusedTermView(): TermView | null {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLInputElement)) return null;
+    const key = active.dataset.termKey;
+    if (!key) return null;
+    const view = termViews.get(key);
+    return view && view.end === active ? view : null;
+  }
 
-  const account = st.email ? null : signInSection(st);
-  top.replaceChildren(header, ...(account ? [account] : []), ...(error ? [h('div', { class: 'err' }, error)] : []));
-}
+  function flushPendingUntrack(): Promise<Reply | void> {
+    if (!pendingUntrack) return Promise.resolve();
+    const { prof, timer } = pendingUntrack;
+    clearTimeout(timer);
+    pendingUntrack = null;
+    const key = courseKey(prof.rmpId, prof.termKey);
+    flushingUntracks.add(key);
+    if (lastState) render(lastState);
+    return act({ type: 'untrack', rmpId: prof.rmpId, termKey: prof.termKey }).finally(() => {
+      flushingUntracks.delete(key);
+      if (lastState) render(lastState);
+    });
+  }
 
-function renderBottom(st: AppState) {
-  const terms = [...st.terms].sort((a, b) => b.endDate.localeCompare(a.endDate));
-  const sections = terms
-    .map((t) => {
-      const profs = st.professors.filter((p) => p.termKey === t.key);
-      if (!profs.length) return null;
-      const end = h('input', { type: 'date', value: t.endDate, title: 'Term end date' });
-      end.addEventListener('change', () => end.value && act({ type: 'setTermEnd', termKey: t.key, endDate: end.value }));
-      return h(
-        'section',
-        {},
-        h('div', { class: 'term-head' }, h('strong', {}, t.label), h('span', { class: 'muted' }, 'ends ', end)),
+  function cancelPendingUntrack() {
+    if (!pendingUntrack) return;
+    clearTimeout(pendingUntrack.timer);
+    pendingUntrack = null;
+    if (lastState) render(lastState);
+  }
+
+  function requestUntrack(prof: TrackedProfessor) {
+    void flushPendingUntrack().catch(() => {});
+    pendingUntrack = {
+      prof,
+      timer: setTimeout(() => {
+        void flushPendingUntrack().catch(() => {});
+      }, UNDO_DELAY_MS),
+    };
+    if (lastState) render(lastState);
+  }
+
+  function createTermView(t: Term): TermView {
+    const label = h('strong', {}, t.label);
+    const end = h('input', {
+      type: 'date',
+      value: t.endDate,
+      min: TERM_END_MIN,
+      max: TERM_END_MAX,
+      title: 'Term end date',
+      'data-term-key': t.key,
+    });
+    const hint = h('div', { class: 'err term-err', role: 'alert', hidden: true });
+    const profsWrap = h('div');
+    const section = h(
+      'section',
+      {},
+      h('div', { class: 'term-head' }, label, h('span', { class: 'muted' }, 'ends ', end)),
+      hint,
+      profsWrap,
+    );
+
+    const view: TermView = {
+      section,
+      label,
+      end,
+      hint,
+      profsWrap,
+      savedEndDate: t.endDate,
+      committedEndDate: t.endDate,
+      commit,
+    };
+
+    function showHint(message = '') {
+      hint.textContent = message;
+      hint.hidden = !message;
+    }
+
+    function commit({ revertInvalid = true } = {}) {
+      const value = end.value;
+      if (value === view.committedEndDate) {
+        showHint();
+        return;
+      }
+      if (!isValidTermEndDate(value)) {
+        if (revertInvalid) end.value = view.committedEndDate;
+        showHint(value ? TERM_END_RANGE_ERROR : '');
+        return;
+      }
+      showHint();
+      view.committedEndDate = value;
+      void act({ type: 'setTermEnd', termKey: t.key, endDate: value }).then((r) => {
+        if (!r.ok) {
+          const current = r.state?.terms.find((x) => x.key === t.key)?.endDate ?? view.savedEndDate;
+          view.committedEndDate = current;
+          if (document.activeElement !== end) end.value = current;
+        }
+      });
+    }
+
+    end.addEventListener('input', () => {
+      showHint();
+    });
+
+    end.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commit();
+      } else if (e.key === 'Escape') {
+        end.value = view.committedEndDate;
+        showHint();
+      }
+    });
+
+    end.addEventListener('blur', () => {
+      commit();
+      if (pendingReorder && lastState) {
+        pendingReorder = false;
+        shownBottom = '';
+        render(lastState);
+      }
+    });
+
+    return view;
+  }
+
+  /** `background`: nobody asked for this render, so it must not take focus away. */
+  function render(st: AppState, background = false) {
+    lastState = st;
+    const focused = document.activeElement;
+    const topKey = JSON.stringify([st.email, st.pendingEmail, error]);
+    if (topKey !== shownTop) {
+      shownTop = topKey;
+      renderTop(st);
+    }
+    const pendingKey = pendingUntrack ? courseKey(pendingUntrack.prof.rmpId, pendingUntrack.prof.termKey) : null;
+    const bottomKey = JSON.stringify([st.email, st.terms, st.professors, pendingKey, [...flushingUntracks].sort()]);
+    if (bottomKey !== shownBottom) {
+      if (background && bottom.contains(focused)) {
+        if (focusedTermView()) pendingReorder = true;
+      } else {
+        shownBottom = bottomKey;
+        renderBottom(st);
+      }
+    }
+    // Updating the paste panel rebuilds its buttons and checkboxes, but not its text fields.
+    if (!(background && paste.element.contains(focused) && !focused?.matches('textarea, input[type=search]'))) paste.update(st);
+  }
+
+  function renderTop(st: AppState) {
+    const header = h(
+      'header',
+      {},
+      h('div', {}, h('h1', {}, '🔔 ProfNudge'), h('div', { class: 'muted version', title: `Built ${new Date(buildTimeIso()).toLocaleString()}` }, versionLabel())),
+      h('span', { class: 'muted' }, st.email ?? 'Not signed in'),
+    );
+
+    const account = st.email ? null : signInSection(st);
+    top.replaceChildren(header, ...(account ? [account] : []), ...(error ? [h('div', { class: 'err', role: 'alert' }, error)] : []));
+  }
+
+  function renderUndoBanner() {
+    if (!pendingUntrack) {
+      undoSlot.replaceChildren();
+      return;
+    }
+    undoSlot.replaceChildren(
+      h(
+        'div',
+        { class: 'undo-banner', role: 'status', 'aria-live': 'polite' },
+        h('span', { class: 'undo-text' }, `Untracked ${pendingUntrack.prof.name}`),
+        h('span', { class: 'muted', 'aria-hidden': 'true' }, ' · '),
+        h('button', { class: 'link', type: 'button', onclick: cancelPendingUntrack }, 'Undo'),
+      ),
+    );
+  }
+
+  function renderBottom(st: AppState) {
+    const terms = [...st.terms].sort((a, b) => b.endDate.localeCompare(a.endDate));
+    const focusedView = focusedTermView();
+    const visibleViews: TermView[] = [];
+    const visibleKeys = new Set<string>();
+
+    for (const t of terms) {
+      const profs = st.professors.filter((p) => p.termKey === t.key && !isHiddenProf(p));
+      if (!profs.length) continue;
+      visibleKeys.add(t.key);
+      let view = termViews.get(t.key);
+      if (!view) {
+        view = createTermView(t);
+        termViews.set(t.key, view);
+      }
+      view.label.textContent = t.label;
+      view.savedEndDate = t.endDate;
+      if (view !== focusedView) {
+        view.committedEndDate = t.endDate;
+        view.end.value = t.endDate;
+      }
+      view.profsWrap.replaceChildren(
         ...profs.map((p) =>
           h(
             'div',
@@ -86,86 +293,158 @@ function renderBottom(st: AppState) {
               : h('span', { class: `badge ${p.status}` }, p.status === 'done' ? '✓ Reviewed' : 'Skipped'),
             h(
               'button',
-              { class: 'icon', title: 'Untrack', onclick: () => act({ type: 'untrack', rmpId: p.rmpId, termKey: p.termKey }) },
+              {
+                class: 'icon',
+                type: 'button',
+                title: 'Untrack',
+                'aria-label': `Stop tracking ${p.name}`,
+                onclick: () => requestUntrack(p),
+              },
               '✕',
             ),
           ),
         ),
       );
-    })
-    .filter(Boolean) as HTMLElement[];
+      visibleViews.push(view);
+    }
 
-  const body = sections.length
-    ? sections
-    : [h('div', { class: 'empty' }, 'No professors tracked yet.')];
+    for (const [key, view] of termViews) {
+      if (!visibleKeys.has(key)) {
+        view.section.remove();
+        termViews.delete(key);
+      }
+    }
 
-  const footer = st.email
-    ? h(
-        'footer',
+    const desiredSections = visibleViews.map((v) => v.section);
+    if (focusedView && termsList.contains(focusedView.section)) {
+      for (const sec of desiredSections) {
+        if (!termsList.contains(sec)) termsList.append(sec);
+      }
+      const inOrder =
+        termsList.children.length === desiredSections.length &&
+        desiredSections.every((sec, i) => termsList.children[i] === sec);
+      if (!inOrder) pendingReorder = true;
+    } else {
+      termsList.replaceChildren(...desiredSections);
+      pendingReorder = false;
+    }
+
+    emptyEl.hidden = visibleViews.length > 0;
+
+    const signedIn = Boolean(st.email);
+    if (signedIn !== shownEmail) {
+      shownEmail = signedIn;
+      footerSlot.replaceChildren(
+        ...(signedIn
+          ? [
+              h(
+                'footer',
+                {},
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    onclick: async () => {
+                      await flushPendingUntrack();
+                      await act({ type: 'signOut' });
+                    },
+                  },
+                  'Sign out',
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    onclick: () => {
+                      if (!confirm('Delete your ProfNudge account and all tracked professors? This cannot be undone.')) return;
+                      if (pendingUntrack) {
+                        clearTimeout(pendingUntrack.timer);
+                        pendingUntrack = null;
+                      }
+                      void act({ type: 'deleteAccount' });
+                    },
+                  },
+                  'Delete my account',
+                ),
+              ),
+            ]
+          : []),
+      );
+    }
+
+    renderUndoBanner();
+  }
+
+  function signInSection(st: AppState) {
+    if (st.pendingEmail) {
+      const pending = st.pendingEmail;
+      const code = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '10', placeholder: 'Code', required: true });
+      const form = h('form', {}, code, h('button', { class: 'primary', type: 'submit' }, 'Sign in'));
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        act({ type: 'verifyCode', code: code.value });
+      });
+      queueMicrotask(() => {
+        if (document.activeElement === document.body) code.focus();
+      });
+      return h(
+        'section',
         {},
-        h('button', { onclick: () => act({ type: 'signOut' }) }, 'Sign out'),
+        h('div', { class: 'muted' }, `Enter the code we emailed to ${pending}.`),
+        form,
         h(
-          'button',
-          {
-            onclick: () =>
-              confirm('Delete your ProfNudge account and all tracked professors? This cannot be undone.') &&
-              act({ type: 'deleteAccount' }),
-          },
-          'Delete my account',
+          'div',
+          { class: 'muted' },
+          h('button', { class: 'link', type: 'button', onclick: () => act({ type: 'signIn', email: pending }) }, 'Send a new code'),
+          ' · ',
+          h('button', { class: 'link', type: 'button', onclick: () => act({ type: 'cancelSignIn' }) }, 'Use a different email'),
         ),
-      )
-    : null;
-
-  const support = supportUrl
-    ? h(
-        'div',
-        { class: 'support' },
-        'ProfNudge is free. ',
-        h('a', { href: supportUrl, target: '_blank', rel: 'noopener' }, 'Support ProfNudge ♥'),
-      )
-    : null;
-  bottom.replaceChildren(...body, ...(footer ? [footer] : []), ...(support ? [support] : []));
-}
-
-function signInSection(st: AppState) {
-  if (st.pendingEmail) {
-    const pending = st.pendingEmail;
-    const code = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '10', placeholder: 'Code', required: true });
-    const form = h('form', {}, code, h('button', { class: 'primary', type: 'submit' }, 'Sign in'));
+      );
+    }
+    const email = h('input', { type: 'email', placeholder: 'you@school.edu', required: true });
+    const form = h('form', {}, email, h('button', { class: 'primary', type: 'submit' }, 'Email me a code'));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      act({ type: 'verifyCode', code: code.value });
+      act({ type: 'signIn', email: email.value.trim() });
     });
-    queueMicrotask(() => {
-      if (document.activeElement === document.body) code.focus();
-    });
-    return h(
-      'section',
-      {},
-      h('div', { class: 'muted' }, `Enter the code we emailed to ${pending}.`),
-      form,
-      h(
-        'div',
-        { class: 'muted' },
-        h('button', { class: 'link', type: 'button', onclick: () => act({ type: 'signIn', email: pending }) }, 'Send a new code'),
-        ' · ',
-        h('button', { class: 'link', type: 'button', onclick: () => act({ type: 'cancelSignIn' }) }, 'Use a different email'),
-      ),
-    );
+    return h('section', {}, h('div', { class: 'muted' }, 'Sign in with your email to get reminders when your term ends.'), form);
   }
-  const email = h('input', { type: 'email', placeholder: 'you@school.edu', required: true });
-  const form = h('form', {}, email, h('button', { class: 'primary', type: 'submit' }, 'Email me a code'));
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    act({ type: 'signIn', email: email.value.trim() });
-  });
-  return h('section', {}, h('div', { class: 'muted' }, 'Sign in with your email to get reminders when your term ends.'), form);
+
+  function flushOnHide() {
+    const focused = focusedTermView();
+    if (focused && isValidTermEndDate(focused.end.value) && focused.end.value !== focused.committedEndDate) {
+      focused.commit({ revertInvalid: false });
+    }
+    void flushPendingUntrack().catch(() => {});
+  }
+
+  const onPageHide = () => flushOnHide();
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') flushOnHide();
+  };
+  window.addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  /** Show local state right away, then catch up with the server. Staying offline is fine, so failures stay quiet. */
+  async function start() {
+    await act({ type: 'getState' });
+    const r = await send({ type: 'sync' });
+    if (r.state) render(r.state, true);
+  }
+
+  function dispose() {
+    window.removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    if (pendingUntrack) {
+      clearTimeout(pendingUntrack.timer);
+      pendingUntrack = null;
+    }
+  }
+
+  return { render, start, dispose };
 }
 
-/** Show local state right away, then catch up with the server. Staying offline is fine, so failures stay quiet. */
-async function start() {
-  await act({ type: 'getState' });
-  const r = await send({ type: 'sync' });
-  if (r.state) render(r.state, true);
+const appRoot = document.getElementById('app');
+if (appRoot) {
+  mountPopup(appRoot).start().catch(console.warn);
 }
-start().catch(console.warn);

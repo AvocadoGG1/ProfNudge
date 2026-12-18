@@ -88,4 +88,32 @@ describe('track button', () => {
     wrapButton()!.click();
     await vi.waitFor(() => expect(wrapButton()!.textContent).toContain('remind me to review'));
   });
+
+  it('sets min/max bounds and rejects out-of-range term end dates before submitting', async () => {
+    await mount({});
+    wrapButton()!.click();
+
+    const endInput = root().querySelector<HTMLInputElement>('input[type="date"]')!;
+    expect(endInput.min).toBe('2000-01-01');
+    expect(endInput.max).toBe('2100-12-31');
+
+    for (const bad of ['0002-12-15', '1999-12-31', '2101-01-01']) {
+      endInput.value = bad;
+      root().querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      expect(sendMock).toHaveBeenCalledTimes(1); // only initial getState
+      expect(root().querySelector('.err')!.textContent).toContain('2000');
+    }
+
+    endInput.value = '2026-12-20';
+    endInput.dispatchEvent(new Event('input'));
+    expect(root().querySelector('.err')).toBeNull();
+
+    sendMock.mockResolvedValueOnce({ ok: true, state: stateWith({ 'fall-2026': 'waiting' }) });
+    root().querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(statuses()).toEqual(['✓ Tracked for Fall 2026']));
+    expect(sendMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'track',
+      term: { key: 'fall-2026', label: 'Fall 2026', endDate: '2026-12-20' },
+    }));
+  });
 });

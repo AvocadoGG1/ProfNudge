@@ -1,6 +1,6 @@
 import { send } from './messaging';
 import { readProfessorPage, trackButtonAnchor } from './rmp';
-import { termChoices } from './terms';
+import { isValidTermEndDate, TERM_END_MAX, TERM_END_MIN, TERM_END_RANGE_ERROR, termChoices } from './terms';
 import type { AppState, Status, Term } from './types';
 import { h, mountShadow } from './ui';
 
@@ -136,10 +136,17 @@ function openDialog(
   }
 
   const termSel = h('select', {}, ...choices.map((t) => h('option', { value: t.key }, t.label)));
-  const endInput = h('input', { type: 'date', value: choices[0]!.endDate });
+  const endInput = h('input', {
+    type: 'date',
+    value: choices[0]!.endDate,
+    min: TERM_END_MIN,
+    max: TERM_END_MAX,
+  });
   termSel.addEventListener('change', () => {
     endInput.value = choices.find((t) => t.key === termSel.value)!.endDate;
+    msg.replaceChildren();
   });
+  endInput.addEventListener('input', () => msg.replaceChildren());
 
   const needsEmail = !st.email;
   const emailInput = h('input', { type: 'email', placeholder: 'you@school.edu', value: st.pendingEmail ?? '' });
@@ -168,12 +175,19 @@ function openDialog(
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const base = choices.find((t) => t.key === termSel.value)!;
-    const term: Term = { ...base, endDate: endInput.value || base.endDate };
+    const endDate = endInput.value || base.endDate;
+    if (!isValidTermEndDate(endDate)) {
+      msg.replaceChildren(h('div', { class: 'err' }, TERM_END_RANGE_ERROR));
+      endInput.focus();
+      return;
+    }
+    const term: Term = { ...base, endDate };
     const email = needsEmail ? emailInput.value.trim() : undefined;
     if (needsEmail && !email) {
       msg.replaceChildren(h('div', { class: 'err' }, 'Enter an email so we can remind you.'));
       return;
     }
+    msg.replaceChildren();
     submit.disabled = true;
     const r = await send({ type: 'track', prof, term, email });
     if (!r.ok) {

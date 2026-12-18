@@ -10,13 +10,8 @@
 //           (body "List-Unsubscribe=One-Click") lands here too.
 
 import { adminClient } from '../_shared/db.ts';
-import { type Action, verify } from '../_shared/tokens.ts';
-
-const MESSAGES: Record<Action, string> = {
-  done: 'Marked as reviewed. Thanks for helping future students!',
-  skip: "Skipped. We won't remind you about this professor again.",
-  unsub: "You're unsubscribed. No more ProfNudge emails.",
-};
+import { type Action, applyAction, MESSAGES, type TrackedStatus } from '../_shared/nudge-action.ts';
+import { verify } from '../_shared/tokens.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -49,15 +44,32 @@ Deno.serve(async (req) => {
   }
 
   const db = adminClient();
-  const { error } =
-    a === 'unsub'
-      ? await db.from('user_settings').upsert({ user_id: t, unsubscribed: true })
-      : await db
+  const result = await applyAction(
+    {
+      async unsubscribe(userId) {
+        const { error } = await db.from('user_settings').upsert({ user_id: userId, unsubscribed: true });
+        return { error };
+      },
+      async updateWaitingStatus(id, status) {
+        const { data, error } = await db
           .from('tracked_professors')
-          .update({ status: a === 'done' ? 'done' : 'skipped' })
-          .eq('id', t)
-          .eq('status', 'waiting');
-
-  if (error) return json({ ok: false, message: 'Something went wrong. Please try again later.' }, 500);
-  return json({ ok: true, message: MESSAGES[a] });
+          .update({ status })
+          .eq('id', id)
+          .eq('status', 'waiting')
+          .select('id');
+        return { updated: (data?.length ?? 0) > 0, error };
+      },
+      async getRowStatus(id) {
+        const { data, error } = await db
+          .from('tracked_professors')
+          .select('status')
+          .eq('id', id)
+          .maybeSingle();
+        return { status: (data?.status as TrackedStatus | undefined) ?? null, error };
+      },
+    },
+    a,
+    t,
+  );
+  return json({ ok: result.ok, message: result.message }, result.status);
 });

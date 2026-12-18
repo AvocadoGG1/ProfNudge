@@ -404,7 +404,7 @@ describe('permanent rejections (issue #2)', () => {
     t.env.user = 'a';
     await t.send(track(ada));
     // Queue a bad term end date, a valid new professor, and a valid markDone while offline.
-    await t.offline(setEnd('1999-01-01'), track(bob, '1999-01-01'), { type: 'markDone', rmpId: 1 });
+    await t.offline(setEnd('1999-01-01'), track(bob, '1999-01-01'), { type: 'markDone', rmpId: 1, termKey: fall.key });
 
     const endDateErr = new ApiError('new row for relation "terms" violates check constraint "end_date_range"', {
       code: '23514',
@@ -550,7 +550,7 @@ describe('offline local mutations (issue #5)', () => {
     expect(rEnd.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
     expect(rEnd.state.terms[0]!.endDate).toBe('2026-12-20');
 
-    const rDone = await t.send({ type: 'markDone', rmpId: 1 });
+    const rDone = await t.send({ type: 'markDone', rmpId: 1, termKey: fall.key });
     expect(rDone.ok).toBe(true);
     if (!rDone.ok) throw new Error('expected ok');
     expect(rDone.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });

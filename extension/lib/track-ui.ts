@@ -5,6 +5,30 @@ import type { AppState, Status, SyncNotice, Term } from './types';
 import { h, mountShadow } from './ui';
 
 const HOST_ID = 'profnudge-track';
+const DIALOG_TITLE_ID = 'profnudge-track-dialog-title';
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function focusableElements(container: HTMLElement): HTMLElement[] {
+  return [...container.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.hidden && !el.closest('[hidden]'));
+}
+
+function shadowActiveElement(root: ShadowRoot): HTMLElement | null {
+  try {
+    return root.activeElement instanceof HTMLElement ? root.activeElement : null;
+  } catch {
+    return null;
+  }
+}
+
+function activeElementIn(root: ShadowRoot): HTMLElement | null {
+  const inShadow = shadowActiveElement(root);
+  if (inShadow) return inShadow;
+  if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body && document.activeElement.isConnected) {
+    return document.activeElement;
+  }
+  return null;
+}
 
 const CSS = `
 .wrap { margin: 12px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -53,7 +77,7 @@ export async function mountTrackButton(rmpId: number) {
       const style = tracked.status === 'skipped' ? 'btn-inactive' : 'btn-tracked';
       statuses.push(h('span', { class: `btn ${style}`, title: 'Manage in the ProfNudge popup' }, `${STATUS_TEXT[tracked.status]} ${term.label}`));
     }
-    const open = () => openDialog(root, st, untracked, { rmpId, ...info }, render);
+    const open = (e: Event) => openDialog(root, st, untracked, { rmpId, ...info }, render, e.currentTarget as HTMLElement | null);
     wrap.replaceChildren(...statuses);
     if (untracked.length) {
       wrap.append(
@@ -90,13 +114,20 @@ export async function mountTrackButton(rmpId: number) {
 
 /** Second step of the Track dialog for a signed-out student: type the emailed code. */
 function showCodeStep(
-  backdrop: HTMLElement,
+  close: () => void,
   form: HTMLFormElement,
   email: string,
   profName: string,
   done: (st: AppState, notice?: SyncNotice) => void,
 ) {
-  const code = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '10', placeholder: '123456' });
+  const code = h('input', {
+    id: 'pn-track-code',
+    type: 'text',
+    inputmode: 'numeric',
+    autocomplete: 'one-time-code',
+    maxlength: '10',
+    placeholder: '123456',
+  });
   const msg = h('div');
   const verify = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Sign in');
   const resend = h('button', { class: 'btn btn-ghost', type: 'button' }, 'Send a new code');
@@ -107,13 +138,13 @@ function showCodeStep(
 
   const step = h(
     'form',
-    { class: 'card' },
-    h('h2', {}, 'Check your email'),
+    {},
+    h('h2', { id: DIALOG_TITLE_ID }, 'Check your email'),
     h('div', {}, `We sent a sign-in code to ${email}. Type it here to turn on reminders. ${profName} is saved either way.`),
-    h('label', {}, 'Sign-in code'),
+    h('label', { for: 'pn-track-code' }, 'Sign-in code'),
     code,
     msg,
-    h('div', { class: 'actions' }, resend, h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => backdrop.remove() }, 'Later'), verify),
+    h('div', { class: 'actions' }, resend, h('button', { class: 'btn btn-ghost', type: 'button', onclick: close }, 'Later'), verify),
   );
   step.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -123,7 +154,7 @@ function showCodeStep(
     verify.disabled = false;
     if (r.ok) {
       done(r.state, r.notice);
-      backdrop.remove();
+      close();
     } else {
       if (r.state) done(r.state);
       msg.replaceChildren(h('div', { class: 'err' }, r.error));
@@ -139,42 +170,93 @@ function openDialog(
   choices: Term[], // terms this professor isn't tracked for yet; never empty
   prof: { rmpId: number; name: string; school: string },
   done: (st: AppState, notice?: SyncNotice) => void,
+  trigger: HTMLElement | null = null,
 ) {
+  const returnFocusTo = activeElementIn(root) ?? trigger;
+
   // Prefer an end date the student already set for that term.
   for (const c of choices) {
     const known = st.terms.find((t) => t.key === c.key);
     if (known) c.endDate = known.endDate;
   }
 
-  const termSel = h('select', {}, ...choices.map((t) => h('option', { value: t.key }, t.label)));
-  const endInput = h('input', { type: 'date', value: choices[0]!.endDate });
+  const termSel = h('select', { id: 'pn-track-term' }, ...choices.map((t) => h('option', { value: t.key }, t.label)));
+  const endInput = h('input', { id: 'pn-track-end', type: 'date', value: choices[0]!.endDate });
   termSel.addEventListener('change', () => {
     endInput.value = choices.find((t) => t.key === termSel.value)!.endDate;
   });
 
   const needsEmail = !st.email;
-  const emailInput = h('input', { type: 'email', placeholder: 'you@school.edu', value: st.pendingEmail ?? '' });
+  const emailInput = h('input', { id: 'pn-track-email', type: 'email', placeholder: 'you@school.edu', value: st.pendingEmail ?? '' });
   const msg = h('div');
   const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Track');
 
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener('keydown', onKeyDown);
+    backdrop.removeEventListener('keydown', onKeyDown);
+    backdrop.remove();
+    if (returnFocusTo?.isConnected) returnFocusTo.focus();
+    else root.querySelector<HTMLElement>('.wrap button')?.focus();
+  };
+
   const form = h(
     'form',
-    { class: 'card' },
-    h('h2', {}, `Remind me to review ${prof.name}`),
+    {},
+    h('h2', { id: DIALOG_TITLE_ID }, `Remind me to review ${prof.name}`),
     h('div', { class: 'muted' }, 'We email you when the term ends — 3 reminders max. Your review itself never leaves your browser.'),
-    h('label', {}, 'Which term are you taking this class?'),
+    h('label', { for: 'pn-track-term' }, 'Which term are you taking this class?'),
     termSel,
-    h('label', {}, 'When does that term end (after finals)?'),
+    h('label', { for: 'pn-track-end' }, 'When does that term end (after finals)?'),
     endInput,
-    needsEmail && h('label', {}, 'Email for the reminder'),
+    needsEmail && h('label', { for: 'pn-track-email' }, 'Email for the reminder'),
     needsEmail && emailInput,
     needsEmail && h('div', { class: 'muted' }, "We'll email you a sign-in code to type in next."),
     msg,
-    h('div', { class: 'actions' }, h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => backdrop.remove() }, 'Cancel'), submit),
+    h('div', { class: 'actions' }, h('button', { class: 'btn btn-ghost', type: 'button', onclick: close }, 'Cancel'), submit),
   );
 
-  const backdrop = h('div', { class: 'backdrop' }, form);
-  backdrop.addEventListener('click', (e) => e.target === backdrop && backdrop.remove());
+  const dialog = h('div', { class: 'card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': DIALOG_TITLE_ID }, form);
+  const backdrop = h('div', { class: 'backdrop' }, dialog);
+  backdrop.addEventListener('click', (e) => e.target === backdrop && close());
+
+  const handled = new WeakSet<Event>();
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (handled.has(e)) return;
+    handled.add(e);
+    if (!backdrop.isConnected) {
+      close();
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const focusables = focusableElements(dialog);
+    if (!focusables.length) {
+      e.preventDefault();
+      return;
+    }
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    const active = shadowActiveElement(root);
+    if (e.shiftKey) {
+      if (!active || active === first || !dialog.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (!active || active === last || !dialog.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+  document.addEventListener('keydown', onKeyDown);
+  backdrop.addEventListener('keydown', onKeyDown);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -209,8 +291,8 @@ function openDialog(
       return;
     }
     done(r.state, r.notice);
-    if (r.state.email) backdrop.remove();
-    else showCodeStep(backdrop, form, email!, prof.name, done);
+    if (r.state.email) close();
+    else showCodeStep(close, form, email!, prof.name, done);
   });
 
   root.append(backdrop);

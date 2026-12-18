@@ -47,21 +47,36 @@
     go.addEventListener('click', async () => {
       go.disabled = true;
       try {
-        const q = new URLSearchParams({ a, t, k });
-        // text/plain keeps this a "simple" request, so no CORS preflight is needed.
-        const res = await fetch(`${api}/functions/v1/nudge-action?${q}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain' },
-        });
-        const body = await res.json();
-        title.textContent = body.ok ? 'Done' : 'Something went wrong';
-        msg.textContent = body.message;
-        go.hidden = body.ok;
-      } catch {
-        title.textContent = 'Something went wrong';
-        msg.textContent = 'Check your connection and try again.';
+        let res;
+        try {
+          const q = new URLSearchParams({ a, t, k });
+          // text/plain keeps this a "simple" request, so no CORS preflight is needed.
+          res = await fetch(`${api}/functions/v1/nudge-action?${q}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain' },
+          });
+        } catch {
+          title.textContent = 'Something went wrong';
+          msg.textContent = 'Check your connection and try again.';
+          return;
+        }
+        let body = null;
+        try {
+          body = await res.json();
+        } catch {
+          // Non-JSON response (e.g., 502 HTML error page from a proxy/gateway).
+        }
+        if (body && typeof body.ok === 'boolean' && typeof body.message === 'string') {
+          title.textContent = body.ok ? 'Done' : 'Something went wrong';
+          msg.textContent = body.message;
+          go.hidden = body.ok;
+        } else {
+          title.textContent = 'Something went wrong';
+          msg.textContent = 'Something went wrong. Please try again later.';
+        }
+      } finally {
+        go.disabled = false;
       }
-      go.disabled = false;
     });
   }
 </script>

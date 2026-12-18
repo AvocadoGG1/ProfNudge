@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { type NudgeDeps, type NudgeRow, runNudges } from '../../supabase/functions/_shared/nudges.ts';
-import { isDue } from '../../supabase/functions/_shared/schedule.ts';
+import { formatNudgeEmail, type NudgeDeps, type NudgeRow, runNudges } from '../../supabase/functions/_shared/nudges.ts';
+import { isDue, MAX_NUDGES } from '../../supabase/functions/_shared/schedule.ts';
 
 const TODAY = '2026-12-15';
+const ENDED = '2026-12-14';
 
 const row = (n: number, over: Partial<NudgeRow> = {}): NudgeRow => ({
   id: `p${String(n).padStart(5, '0')}`,
@@ -12,7 +13,7 @@ const row = (n: number, over: Partial<NudgeRow> = {}): NudgeRow => ({
   school: 'CSUN',
   nudges_sent: 0,
   last_nudged_at: null,
-  terms: { label: 'Fall 2026', end_date: TODAY },
+  terms: { label: 'Fall 2026', end_date: ENDED },
   ...over,
 });
 
@@ -144,5 +145,61 @@ describe('runNudges', () => {
     const t = setup([row(1), row(2)], { now: () => time, post: async () => { time += 200_000; return 200; } });
     expect(await t.run()).toMatchObject({ emailsSent: 1, deferred: 1 });
     expect(t.db.get('p00002')!.nudges_sent).toBe(0);
+  });
+
+  it('waits until the day after end_date to send the first nudge', async () => {
+    const t = setup([row(1, { terms: { label: 'Fall 2026', end_date: TODAY } })]);
+    expect(await t.run()).toEqual({ due: 0, emailsSent: 0, deferred: 0, failures: [] });
+  });
+});
+
+describe('formatNudgeEmail', () => {
+  const link = (r: NudgeRow) => ({ row: r, done: `https://x.test/done/${r.id}`, skip: `https://x.test/skip/${r.id}` });
+
+  it('uses singular grammar for a single term (even with multiple professors)', () => {
+    const one = formatNudgeEmail([link(row(1))], 'https://x.test/unsub');
+    expect(one.subject).toBe('How was Prof 1? Leave a 1-minute review');
+    expect(one.html).toContain('Your term is over 🎓');
+    expect(one.text).toContain('Fall 2026 is over 🎓');
+
+    const twoSameTerm = formatNudgeEmail([link(row(1)), link(row(2))], 'https://x.test/unsub');
+    expect(twoSameTerm.subject).toBe('2 professors are waiting for your review');
+    expect(twoSameTerm.html).toContain('Your term is over 🎓');
+    expect(twoSameTerm.text).toContain('Fall 2026 is over 🎓');
+  });
+
+  it('uses plural grammar when professors span multiple ended terms', () => {
+    const twoTerms = formatNudgeEmail(
+      [link(row(1)), link(row(2, { terms: { label: 'Summer 2026', end_date: '2026-08-20' } }))],
+      'https://x.test/unsub',
+    );
+    expect(twoTerms.html).toContain('Your terms are over 🎓');
+    expect(twoTerms.text).toContain('Fall 2026 and Summer 2026 are over 🎓');
+    expect(twoTerms.text).not.toContain('is over');
+
+    const threeTerms = formatNudgeEmail(
+      [
+        link(row(1)),
+        link(row(2, { terms: { label: 'Summer 2026', end_date: '2026-08-20' } })),
+        link(row(3, { terms: { label: 'Spring 2026', end_date: '2026-05-15' } })),
+      ],
+      'https://x.test/unsub',
+    );
+    expect(threeTerms.html).toContain('Your terms are over 🎓');
+    expect(threeTerms.text).toContain('Fall 2026, Summer 2026 and Spring 2026 are over 🎓');
+  });
+
+  it('derives the reminder limit copy from MAX_NUDGES in both HTML and plain text', () => {
+    const def = formatNudgeEmail([link(row(1))], 'https://x.test/unsub');
+    expect(def.html).toContain(`You get at most ${MAX_NUDGES} reminders per class.`);
+    expect(def.text).toContain(`At most ${MAX_NUDGES} reminders per class.`);
+
+    const custom = formatNudgeEmail([link(row(1))], 'https://x.test/unsub', 5);
+    expect(custom.html).toContain('You get at most 5 reminders per class.');
+    expect(custom.text).toContain('At most 5 reminders per class.');
+
+    const single = formatNudgeEmail([link(row(1))], 'https://x.test/unsub', 1);
+    expect(single.html).toContain('You get at most 1 reminder per class.');
+    expect(single.text).toContain('At most 1 reminder per class.');
   });
 });

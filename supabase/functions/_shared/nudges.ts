@@ -1,6 +1,6 @@
 // The daily job's decisions, without Deno or Supabase APIs so the extension's tests can run them.
 
-import { isDue } from './schedule.ts';
+import { isDue, MAX_NUDGES } from './schedule.ts';
 
 export interface NudgeRow {
   id: string;
@@ -133,4 +133,80 @@ export async function runNudges(deps: NudgeDeps, today: string) {
   }
 
   return { due, emailsSent, deferred, failures };
+}
+
+const RMP = 'https://www.ratemyprofessors.com';
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+const formatList = (items: string[]) =>
+  items.length <= 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+
+export interface NudgeEmailItem {
+  row: NudgeRow;
+  done: string;
+  skip: string;
+}
+
+/** Pure formatting for the nudge email (subject, HTML, plain text) so it can be unit-tested without Deno. */
+export function formatNudgeEmail(links: NudgeEmailItem[], unsub: string, maxNudges = MAX_NUDGES) {
+  const items = links.map(({ row: r, done, skip }) => `
+<tr><td style="padding:12px 0;border-bottom:1px solid #eee">
+  <strong>${esc(r.name)}</strong><br><span style="color:#666;font-size:13px">${esc(r.school)} · ${esc(r.terms.label)}</span><br>
+  <a href="${RMP}/add/professor-rating/${r.rmp_id}" style="display:inline-block;margin-top:8px;background:#3b5bdb;color:#fff;padding:8px 16px;border-radius:999px;text-decoration:none;font-weight:600">Review now</a>
+  &nbsp;<a href="${done}" style="color:#666;font-size:13px">Already reviewed</a>
+  &nbsp;·&nbsp;<a href="${skip}" style="color:#666;font-size:13px">Skip</a>
+</td></tr>`);
+  const n = links.length;
+  const termLabels = [...new Set(links.map(({ row }) => row.terms.label))];
+  const pluralTerms = termLabels.length !== 1;
+  const termsHeading = `${formatList(termLabels)} ${pluralTerms ? 'are' : 'is'} over 🎓`;
+  const htmlHeading = pluralTerms ? 'Your terms are over 🎓' : 'Your term is over 🎓';
+  const reminderLimit = `${maxNudges} ${maxNudges === 1 ? 'reminder' : 'reminders'}`;
+  const subject =
+    n === 1 ? `How was ${links[0]!.row.name}? Leave a 1-minute review` : `${n} professors are waiting for your review`;
+  const html = `
+<div style="font-family:system-ui,sans-serif;max-width:520px;margin:auto;color:#111">
+  <h2 style="margin:0 0 8px">${htmlHeading}</h2>
+  <p>Future students pick classes based on reviews like yours. ProfNudge fills in the form for you — it takes about a minute.</p>
+  <table style="width:100%;border-collapse:collapse">${items.join('')}</table>
+  <p style="color:#999;font-size:12px;margin-top:24px">
+    You get at most ${reminderLimit} per class. ProfNudge never sees your review.
+    <a href="${unsub}" style="color:#999">Unsubscribe</a><br>
+    ProfNudge is not affiliated with Rate My Professors.
+  </p>
+</div>`;
+  // Plain text (see SEND_HTML): no hyperlinked words, so keep each link on its own line
+  // under a short label, and keep the links short.
+  const rule = '─'.repeat(28);
+  const text = [
+    termsHeading,
+    '',
+    n === 1
+      ? 'How was your professor? Your review helps the next students pick their classes, and ProfNudge fills in the form for you. It takes about a minute.'
+      : `How were your ${n} professors? Your reviews help the next students pick their classes, and ProfNudge fills in the form for you. About a minute each.`,
+    '',
+    ...links.flatMap(({ row: r, done, skip }) => [
+      rule,
+      `👩‍🏫 ${r.name}`,
+      ...(r.school ? [`   ${r.school}`] : []),
+      '',
+      '   ✏️ Leave a review:',
+      `   ${RMP}/add/professor-rating/${r.rmp_id}`,
+      '',
+      '   ✅ Already reviewed:',
+      `   ${done}`,
+      '',
+      '   ⏭️ Skip this professor:',
+      `   ${skip}`,
+      '',
+    ]),
+    rule,
+    '',
+    `At most ${reminderLimit} per class. ProfNudge never sees your review.`,
+    `Stop all reminders: ${unsub}`,
+    '',
+    'ProfNudge · not affiliated with Rate My Professors',
+  ].join('\n');
+  return { subject, html, text };
 }

@@ -1,7 +1,7 @@
 import { send, type Reply } from '@/lib/messaging';
 import { createPastePanel } from '@/lib/paste-ui';
 import { addRatingUrl, professorUrl } from '@/lib/rmp';
-import type { AppState, Msg } from '@/lib/types';
+import type { AppState, Msg, SyncNotice } from '@/lib/types';
 import { h } from '@/lib/ui';
 
 const app = document.getElementById('app')!;
@@ -10,6 +10,8 @@ const bottom = h('div');
 const paste = createPastePanel((msg) => act(msg, false));
 app.append(top, paste.element, bottom);
 let error = '';
+let notice: SyncNotice | null = null;
+let lastState: AppState | undefined;
 // What each part last showed, so a re-render leaves unchanged parts (and what's typed in them) alone.
 let shownTop = '';
 let shownBottom = '';
@@ -18,9 +20,21 @@ let shownBottom = '';
 const supportUrl: string | undefined = import.meta.env.VITE_SUPPORT_URL;
 
 async function act(msg: Msg, showError = true) {
-  const r: Reply = await send(msg);
-  if (showError) error = r.ok ? '' : r.error;
+  let r: Reply;
+  try {
+    r = await send(msg);
+  } catch (e) {
+    console.warn('[ProfNudge]', e);
+    r = { ok: false, error: 'Couldn’t talk to ProfNudge. Try reopening the popup.' };
+  }
+  if (!r.ok) {
+    if (showError) error = r.error;
+  } else {
+    if (showError) error = '';
+    notice = r.notice ?? r.state.syncNotice ?? null;
+  }
   if (r.state) render(r.state);
+  else if (showError && lastState) render(lastState);
   return r;
 }
 
@@ -32,8 +46,9 @@ function versionLabel() {
 
 /** `background`: nobody asked for this render, so it must not take focus away. */
 function render(st: AppState, background = false) {
+  lastState = st;
   const focused = document.activeElement;
-  const topKey = JSON.stringify([st.email, st.pendingEmail, error]);
+  const topKey = JSON.stringify([st.email, st.pendingEmail, error, notice]);
   if (topKey !== shownTop) {
     shownTop = topKey;
     renderTop(st);
@@ -56,7 +71,33 @@ function renderTop(st: AppState) {
   );
 
   const account = st.email ? null : signInSection(st);
-  top.replaceChildren(header, ...(account ? [account] : []), ...(error ? [h('div', { class: 'err' }, error)] : []));
+  const banner = error
+    ? h('div', { class: 'err', role: 'alert' }, error)
+    : notice
+      ? h(
+          'div',
+          {
+            class: notice.kind === 'rejected' ? 'err banner' : 'notice',
+            role: notice.kind === 'rejected' ? 'alert' : 'status',
+          },
+          h('span', {}, notice.message),
+          notice.kind === 'rejected' &&
+            h(
+              'button',
+              {
+                class: 'icon',
+                type: 'button',
+                title: 'Dismiss',
+                onclick: () => {
+                  notice = null;
+                  void act({ type: 'clearNotice' });
+                },
+              },
+              '✕',
+            ),
+        )
+      : null;
+  top.replaceChildren(header, ...(account ? [account] : []), ...(banner ? [banner] : []));
 }
 
 function renderBottom(st: AppState) {
@@ -166,6 +207,7 @@ function signInSection(st: AppState) {
 async function start() {
   await act({ type: 'getState' });
   const r = await send({ type: 'sync' });
+  if (r.ok) notice = r.notice ?? r.state.syncNotice ?? notice;
   if (r.state) render(r.state, true);
 }
 start().catch(console.warn);

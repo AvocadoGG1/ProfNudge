@@ -3,6 +3,7 @@ import type { Reply } from '@/lib/messaging';
 import { schoolById, searchSchools, searchTeachers } from '@/lib/rmp';
 import { getRoster } from '@/lib/roster';
 import { createStore, type Local } from '@/lib/sync';
+import { friendlyErrorMessage } from '@/lib/sync-errors';
 import { STATE_KEY, type Msg, type RosterProgress } from '@/lib/types';
 
 const store = createStore({
@@ -57,7 +58,7 @@ export default defineBackground(() => {
       reply = store.handle(msg);
     }
     reply
-      .catch(async (e): Promise<Reply> => ({ ok: false, error: e?.message ?? String(e), state: await store.state().catch(() => undefined) }))
+      .catch(async (e): Promise<Reply> => ({ ok: false, error: friendlyErrorMessage(e), state: await store.state().catch(() => undefined) }))
       .then(sendResponse);
     return true; // async response
   });

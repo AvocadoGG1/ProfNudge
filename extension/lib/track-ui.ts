@@ -1,13 +1,14 @@
 import { send } from './messaging';
 import { readProfessorPage, trackButtonAnchor } from './rmp';
 import { termChoices } from './terms';
-import type { AppState, Status, Term } from './types';
+import type { AppState, Status, SyncNotice, Term } from './types';
 import { h, mountShadow } from './ui';
 
 const HOST_ID = 'profnudge-track';
 
 const CSS = `
 .wrap { margin: 12px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.notice { margin: -4px 0 8px; }
 .btn-inactive { background: #eee; color: #555; }
 .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; z-index: 2147483647; padding: 16px; }
 .card { width: 100%; max-width: 380px; }
@@ -36,9 +37,10 @@ export async function mountTrackButton(rmpId: number) {
   anchor.after(host);
   const root = mountShadow(host, CSS);
   const wrap = h('div', { class: 'wrap' });
-  root.append(wrap);
+  const noticeEl = h('div', { class: 'notice', role: 'status' });
+  root.append(wrap, noticeEl);
 
-  const render = (st: AppState) => {
+  const render = (st: AppState, notice?: SyncNotice) => {
     // Past terms don't count: the student may be taking this professor again.
     const untracked: Term[] = [];
     const statuses: HTMLElement[] = [];
@@ -59,6 +61,11 @@ export async function mountTrackButton(rmpId: number) {
           ? h('button', { class: 'btn btn-ghost', onclick: open }, 'Track another term')
           : h('button', { class: 'btn btn-primary', onclick: open }, '🔔 Track — remind me to review'),
       );
+    }
+    if (notice) {
+      noticeEl.replaceChildren(h('div', { class: notice.kind === 'rejected' ? 'err' : 'muted' }, notice.message));
+    } else {
+      noticeEl.replaceChildren();
     }
   };
 
@@ -87,7 +94,7 @@ function showCodeStep(
   form: HTMLFormElement,
   email: string,
   profName: string,
-  done: (st: AppState) => void,
+  done: (st: AppState, notice?: SyncNotice) => void,
 ) {
   const code = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '10', placeholder: '123456' });
   const msg = h('div');
@@ -114,9 +121,13 @@ function showCodeStep(
     verify.disabled = true;
     const r = await send({ type: 'verifyCode', code: code.value });
     verify.disabled = false;
-    if (r.state) done(r.state);
-    if (r.ok) backdrop.remove();
-    else msg.replaceChildren(h('div', { class: 'err' }, r.error));
+    if (r.ok) {
+      done(r.state, r.notice);
+      backdrop.remove();
+    } else {
+      if (r.state) done(r.state);
+      msg.replaceChildren(h('div', { class: 'err' }, r.error));
+    }
   });
   form.replaceWith(step);
   code.focus();
@@ -127,7 +138,7 @@ function openDialog(
   st: AppState,
   choices: Term[], // terms this professor isn't tracked for yet; never empty
   prof: { rmpId: number; name: string; school: string },
-  done: (st: AppState) => void,
+  done: (st: AppState, notice?: SyncNotice) => void,
 ) {
   // Prefer an end date the student already set for that term.
   for (const c of choices) {
@@ -175,13 +186,29 @@ function openDialog(
       return;
     }
     submit.disabled = true;
-    const r = await send({ type: 'track', prof, term, email });
+    let r;
+    try {
+      r = await send({ type: 'track', prof, term, email });
+    } catch (err) {
+      console.warn('[ProfNudge]', err);
+      submit.disabled = false;
+      msg.replaceChildren(h('div', { class: 'err' }, 'Couldn’t save right now. Try again.'));
+      return;
+    }
     if (!r.ok) {
       submit.disabled = false;
+      if (r.state) done(r.state);
       msg.replaceChildren(h('div', { class: 'err' }, r.error));
       return;
     }
-    done(r.state);
+    const isTracked = r.state.professors.some((p) => p.rmpId === prof.rmpId && p.termKey === term.key);
+    if (!isTracked && r.notice?.kind === 'rejected') {
+      submit.disabled = false;
+      done(r.state);
+      msg.replaceChildren(h('div', { class: 'err' }, r.notice.message));
+      return;
+    }
+    done(r.state, r.notice);
     if (r.state.email) backdrop.remove();
     else showCodeStep(backdrop, form, email!, prof.name, done);
   });

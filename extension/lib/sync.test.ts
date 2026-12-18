@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore, type Deps, type Local, type StateMsg } from './sync';
+import {
+  ApiError,
+  friendlyErrorMessage,
+  friendlyRejectionMessage,
+  isPermanentRejection,
+  NETWORK_ERROR_MESSAGE,
+  OFFLINE_SYNC_NOTICE,
+} from './sync-errors';
 import type { Status, Term, TrackedProfessor } from './types';
 
 const fall: Term = { key: 'fall-2026', label: 'Fall 2026', endDate: '2026-12-15' };
@@ -359,5 +367,224 @@ describe('switching accounts', () => {
     expect((await t.store.state()).professors).toEqual([]);
     await t.signIn('a');
     expect(t.status('a', ada)).toBe('done');
+  });
+});
+
+describe('permanent rejections (issue #2)', () => {
+  it('drops a permanently rejected outbox change (23514 end_date_range), syncs remaining items, and runs fetchRemote', async () => {
+    t.env.user = 'a';
+    await t.send(track(ada));
+    // Queue a bad term end date, a valid new professor, and a valid markDone while offline.
+    await t.offline(setEnd('1999-01-01'), track(bob, '1999-01-01'), { type: 'markDone', rmpId: 1 });
+
+    const endDateErr = new ApiError('new row for relation "terms" violates check constraint "end_date_range"', {
+      code: '23514',
+      status: 400,
+    });
+    t.api.upsertTerm.mockRejectedValueOnce(endDateErr);
+    t.api.insertTerm.mockImplementationOnce(async () => {
+      // Server already has fall-2026; let track(bob) succeed to verify later items continue syncing.
+    });
+
+    const r = await t.send({ type: 'sync' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) throw new Error('expected ok');
+    expect(r.notice).toEqual({
+      kind: 'rejected',
+      message: 'Term end date must be between 2000 and 2100.',
+    });
+    expect(r.notice!.message).not.toMatch(/violates|constraint|end_date_range|relation/i);
+    // Bad change dropped; subsequent track(bob) and markDone(ada) both synced; fetchRemote restored server's valid date.
+    expect(t.local().outbox).toEqual([]);
+    expect(t.status('a', bob)).toBe('waiting');
+    expect(t.status('a', ada)).toBe('done');
+    expect(t.end('a')).toBe('2026-12-15');
+    expect(r.state.terms[0]!.endDate).toBe('2026-12-15');
+    expect(r.state.professors).toHaveLength(2);
+    expect(r.state.syncNotice).toEqual(r.notice);
+
+    // Passive sync keeps the rejection notice until dismissed or next clean user action.
+    const r2 = await t.send({ type: 'sync' });
+    expect(r2.state!.syncNotice).toEqual(r.notice);
+
+    // Dismissing clears it.
+    const r3 = await t.send({ type: 'clearNotice' });
+    expect(r3.state!.syncNotice).toBeUndefined();
+  });
+
+  it('deduplicates repeated constraint errors from a single track with an invalid date', async () => {
+    t.env.user = 'a';
+    const endDateErr = new ApiError('new row for relation "terms" violates check constraint "end_date_range"', {
+      code: '23514',
+      status: 400,
+    });
+    t.api.upsertTerm.mockRejectedValueOnce(endDateErr);
+    t.api.insertTerm.mockRejectedValueOnce(endDateErr);
+
+    const r = await t.send(track(ada, '1800-01-01'));
+    expect(r.ok).toBe(true);
+    if (!r.ok) throw new Error('expected ok');
+    expect(r.notice).toEqual({
+      kind: 'rejected',
+      message: 'Term end date must be between 2000 and 2100.',
+    });
+    expect(t.local().outbox).toEqual([]);
+    expect(r.state.professors).toEqual([]);
+  });
+
+  it.each([
+    [
+      '22001 name length',
+      new ApiError('value too long for type character varying(200)', { code: '22001', details: 'name', status: 400 }),
+      'Professor name is too long to save (200 characters max).',
+    ],
+    [
+      '23514 school check',
+      new ApiError('new row for relation "tracked_professors" violates check constraint "tracked_professors_school_check"', {
+        code: '23514',
+        status: 400,
+      }),
+      'School name is too long to save (200 characters max).',
+    ],
+    [
+      '42501 RLS policy',
+      new ApiError('new row violates row-level security policy for table "tracked_professors"', { code: '42501', status: 403 }),
+      'Your account doesn’t have permission to save that change. Try signing out and back in.',
+    ],
+    [
+      'PostgREST 422 client error',
+      new ApiError('Unprocessable Entity', { status: 422 }),
+      'Couldn’t save that professor — the server rejected it.',
+    ],
+  ])('drops permanently rejected professor (%s) and still syncs later changes', async (_, rejection, expectedMessage) => {
+    t.env.user = 'a';
+    await t.offline(track(ada), track(bob));
+    t.api.insertProfessor.mockRejectedValueOnce(rejection);
+
+    const r = await t.send({ type: 'sync' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) throw new Error('expected ok');
+    expect(r.notice).toEqual({ kind: 'rejected', message: expectedMessage });
+    expect(t.local().outbox).toEqual([]);
+    expect(t.status('a', ada)).toBeUndefined();
+    expect(t.status('a', bob)).toBe('waiting');
+  });
+
+  it.each([
+    ['401 Unauthorized', new ApiError('JWT expired', { code: 'PGRST301', status: 401 })],
+    ['429 rate limit', new ApiError('Too Many Requests', { status: 429 })],
+    ['503 server error', new ApiError('Service Unavailable', { status: 503 })],
+    ['TypeError Failed to fetch', new TypeError('Failed to fetch')],
+    ['AbortError timeout', Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })],
+  ])('keeps change in outbox on transient/auth failure (%s) and retries later', async (_, err) => {
+    t.env.user = 'a';
+    t.api.insertProfessor.mockRejectedValueOnce(err);
+
+    const r = await t.send(track(ada));
+    expect(r.ok).toBe(true);
+    if (!r.ok) throw new Error('expected ok');
+    expect(r.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
+    expect(t.local().outbox.map((c) => c.type)).toEqual(['track']);
+
+    // Next sync succeeds.
+    const r2 = await t.send({ type: 'sync' });
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) throw new Error('expected ok');
+    expect(r2.notice).toBeUndefined();
+    expect(t.local().outbox).toEqual([]);
+    expect(t.status('a', ada)).toBe('waiting');
+  });
+});
+
+describe('offline local mutations (issue #5)', () => {
+  it('returns ok: true with updated state and friendly offline notice for track, trackMany, untrack, setTermEnd, and markDone', async () => {
+    t.env.user = 'a';
+    await t.send(track(ada));
+    t.env.offline = true;
+
+    const rTrack = await t.send(track(bob));
+    expect(rTrack.ok).toBe(true);
+    if (!rTrack.ok) throw new Error('expected ok');
+    expect(rTrack.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
+    expect(rTrack.state.professors.map((p) => p.rmpId)).toEqual([1, 2]);
+
+    const charlie = { rmpId: 3, name: 'Charlie', school: 'Test State', course: 'CS 101' };
+    const rMany = await t.send({ type: 'trackMany', profs: [charlie], term: fall });
+    expect(rMany.ok).toBe(true);
+    if (!rMany.ok) throw new Error('expected ok');
+    expect(rMany.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
+    expect(rMany.state.professors.map((p) => p.rmpId)).toEqual([1, 2, 3]);
+
+    const rEnd = await t.send(setEnd('2026-12-20'));
+    expect(rEnd.ok).toBe(true);
+    if (!rEnd.ok) throw new Error('expected ok');
+    expect(rEnd.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
+    expect(rEnd.state.terms[0]!.endDate).toBe('2026-12-20');
+
+    const rDone = await t.send({ type: 'markDone', rmpId: 1 });
+    expect(rDone.ok).toBe(true);
+    if (!rDone.ok) throw new Error('expected ok');
+    expect(rDone.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
+    expect(rDone.state.professors.find((p) => p.rmpId === 1)!.status).toBe('done');
+
+    const rUntrack = await t.send(untrack(bob));
+    expect(rUntrack.ok).toBe(true);
+    if (!rUntrack.ok) throw new Error('expected ok');
+    expect(rUntrack.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
+    expect(rUntrack.state.professors.map((p) => p.rmpId)).toEqual([1, 3]);
+
+    // Going back online syncs every queued mutation cleanly.
+    t.env.offline = false;
+    const synced = await t.send({ type: 'sync' });
+    expect(synced.ok).toBe(true);
+    expect(t.local().outbox).toEqual([]);
+    expect(t.end('a')).toBe('2026-12-20');
+    expect(t.status('a', ada)).toBe('done');
+    expect(t.status('a', bob)).toBeUndefined();
+    expect(t.status('a', charlie)).toBe('waiting');
+  });
+
+  it('never leaks raw Failed to fetch on offline auth/account requests', async () => {
+    t.env.offline = true;
+    await expect(t.send({ type: 'signIn', email: 'a@x.edu' })).rejects.toThrow(NETWORK_ERROR_MESSAGE);
+    await expect(t.send({ type: 'track', prof: ada, term: fall, email: 'a@x.edu' })).rejects.toThrow(
+      'Saved locally, but couldn’t send your sign-in code. Check your connection and try again.',
+    );
+    // Professor was still saved locally even though sending the sign-in code failed.
+    expect((await t.store.state()).professors.map((p) => p.rmpId)).toEqual([1]);
+  });
+
+  it('still throws on real local errors like an unknown term', async () => {
+    t.env.user = 'a';
+    await expect(t.send({ type: 'setTermEnd', termKey: 'fall-2099', endDate: '2099-12-15' })).rejects.toThrow('Unknown term');
+  });
+});
+
+describe('error classification helpers', () => {
+  it('distinguishes permanent rejections from transient/auth errors', () => {
+    expect(isPermanentRejection({ code: '23514', status: 400 })).toBe(true);
+    expect(isPermanentRejection({ code: '22001' })).toBe(true);
+    expect(isPermanentRejection({ code: '42501', status: 403 })).toBe(true);
+    expect(isPermanentRejection({ code: 'PGRST204', status: 400 })).toBe(true);
+    expect(isPermanentRejection({ status: 400 })).toBe(true);
+
+    expect(isPermanentRejection({ code: 'PGRST301', status: 401 })).toBe(false);
+    expect(isPermanentRejection({ status: 401 })).toBe(false);
+    expect(isPermanentRejection({ status: 408 })).toBe(false);
+    expect(isPermanentRejection({ status: 429 })).toBe(false);
+    expect(isPermanentRejection({ status: 500 })).toBe(false);
+    expect(isPermanentRejection({ status: 0, message: 'TypeError: Failed to fetch' })).toBe(false);
+    expect(isPermanentRejection(new TypeError('Failed to fetch'))).toBe(false);
+    expect(isPermanentRejection(new Error('boom'))).toBe(false);
+  });
+
+  it('formats network and database errors into user-friendly messages', () => {
+    expect(friendlyErrorMessage(new TypeError('Failed to fetch'))).toBe(NETWORK_ERROR_MESSAGE);
+    expect(friendlyRejectionMessage({ code: '22007', message: 'invalid input syntax for type date' })).toBe(
+      'That term end date isn’t a valid date.',
+    );
+    expect(friendlyRejectionMessage({ code: '23514', message: 'violates check constraint "tracked_professors_name_check"' })).toBe(
+      'Professor name is too long to save (200 characters max).',
+    );
   });
 });

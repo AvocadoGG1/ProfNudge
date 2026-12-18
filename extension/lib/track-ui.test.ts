@@ -88,4 +88,41 @@ describe('track button', () => {
     wrapButton()!.click();
     await vi.waitFor(() => expect(wrapButton()!.textContent).toContain('remind me to review'));
   });
+
+  it('closes the dialog, updates to Tracked, and shows a soft notice when saved offline', async () => {
+    await mount({});
+    wrapButton()!.click();
+    expect(root().querySelector('.backdrop')).not.toBeNull();
+
+    sendMock.mockResolvedValueOnce({
+      ok: true,
+      state: stateWith({ 'fall-2026': 'waiting' }),
+      notice: { kind: 'offline', message: 'Saved locally — will sync when you’re back online.' },
+    });
+    root().querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+
+    await vi.waitFor(() => expect(statuses()).toEqual(['✓ Tracked for Fall 2026']));
+    expect(root().querySelector('.backdrop')).toBeNull();
+    const notice = root().querySelector('.notice .muted');
+    expect(notice?.textContent).toBe('Saved locally — will sync when you’re back online.');
+    expect(root().querySelector('.notice .err')).toBeNull();
+  });
+
+  it('keeps the dialog open with a friendly error when the server permanently rejects the track', async () => {
+    await mount({});
+    wrapButton()!.click();
+
+    sendMock.mockResolvedValueOnce({
+      ok: true,
+      state: stateWith({}),
+      notice: { kind: 'rejected', message: 'Term end date must be between 2000 and 2100.' },
+    });
+    root().querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+
+    await vi.waitFor(() =>
+      expect(root().querySelector('.backdrop .err')?.textContent).toBe('Term end date must be between 2000 and 2100.'),
+    );
+    expect(root().querySelector('.backdrop')).not.toBeNull();
+    expect(statuses()).toEqual([]);
+  });
 });

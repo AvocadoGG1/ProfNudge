@@ -1,5 +1,42 @@
 import { createClient, type SupportedStorage } from '@supabase/supabase-js';
+import {
+  ApiError,
+  friendlyErrorMessage,
+  friendlyRejectionMessage,
+  isAuthError,
+  isNetworkError,
+  isPermanentRejection,
+  isTransientError,
+  NETWORK_ERROR_MESSAGE,
+  OFFLINE_SYNC_NOTICE,
+} from './sync-errors';
 import type { Term, TrackedProfessor } from './types';
+
+export {
+  ApiError,
+  friendlyErrorMessage,
+  friendlyRejectionMessage,
+  isAuthError,
+  isNetworkError,
+  isPermanentRejection,
+  isTransientError,
+  NETWORK_ERROR_MESSAGE,
+  OFFLINE_SYNC_NOTICE,
+};
+
+function checkResponse(res: {
+  error: { message: string; code?: string; details?: string; hint?: string } | null;
+  status?: number;
+}) {
+  if (!res.error) return;
+  throw new ApiError(res.error.message, {
+    code: res.error.code,
+    details: res.error.details,
+    hint: res.error.hint,
+    status: res.status,
+    cause: res.error,
+  });
+}
 
 /** Supabase session lives in extension storage (service workers have no localStorage). */
 const extensionStorage: SupportedStorage = {
@@ -53,12 +90,18 @@ export async function currentUser(): Promise<SessionUser | null> {
  */
 export async function sendCode(email: string) {
   const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
-  if (error) throw error;
+  if (error) throw new Error(friendlyErrorMessage(error));
 }
 
 export async function verifyCode(email: string, code: string) {
   const { error } = await supabase.auth.verifyOtp({ email, token: code.replace(/\s/g, ''), type: 'email' });
-  if (error) throw new Error(/expired|invalid/i.test(error.message) ? 'That code is wrong or expired. Check it, or send a new one.' : error.message);
+  if (error) {
+    throw new Error(
+      /expired|invalid/i.test(error.message)
+        ? 'That code is wrong or expired. Check it, or send a new one.'
+        : friendlyErrorMessage(error),
+    );
+  }
 }
 
 export async function signOut() {
@@ -67,23 +110,23 @@ export async function signOut() {
 
 /** Save a term, replacing the server's end date. */
 export async function upsertTerm(userId: string, t: Term) {
-  const { error } = await supabase
+  const res = await supabase
     .from('terms')
     .upsert({ user_id: userId, term_key: t.key, label: t.label, end_date: t.endDate });
-  if (error) throw error;
+  checkResponse(res);
 }
 
 /** Make sure a term exists, keeping the server's copy if there is one. */
 export async function insertTerm(userId: string, t: Term) {
-  const { error } = await supabase
+  const res = await supabase
     .from('terms')
     .upsert({ user_id: userId, term_key: t.key, label: t.label, end_date: t.endDate }, { ignoreDuplicates: true });
-  if (error) throw error;
+  checkResponse(res);
 }
 
 /** Add a professor, keeping the server's row (and its done/skipped status) if there is one. */
 export async function insertProfessor(userId: string, p: TrackedProfessor) {
-  const { error } = await supabase.from('tracked_professors').upsert(
+  const res = await supabase.from('tracked_professors').upsert(
     {
       user_id: userId,
       rmp_id: p.rmpId,
@@ -94,23 +137,23 @@ export async function insertProfessor(userId: string, p: TrackedProfessor) {
     },
     { onConflict: 'user_id,rmp_id,term_key', ignoreDuplicates: true },
   );
-  if (error) throw error;
+  checkResponse(res);
 }
 
 export async function deleteProfessor(userId: string, rmpId: number, termKey: string) {
-  const { error } = await supabase
+  const res = await supabase
     .from('tracked_professors')
     .delete()
     .match({ user_id: userId, rmp_id: rmpId, term_key: termKey });
-  if (error) throw error;
+  checkResponse(res);
 }
 
 export async function markDoneRemote(userId: string, rmpId: number, termKey: string) {
-  const { error } = await supabase
+  const res = await supabase
     .from('tracked_professors')
     .update({ status: 'done' })
     .match({ user_id: userId, rmp_id: rmpId, term_key: termKey, status: 'waiting' });
-  if (error) throw error;
+  checkResponse(res);
 }
 
 export async function fetchRemote(): Promise<{ terms: Term[]; professors: TrackedProfessor[] }> {
@@ -118,11 +161,11 @@ export async function fetchRemote(): Promise<{ terms: Term[]; professors: Tracke
     supabase.from('terms').select('term_key,label,end_date'),
     supabase.from('tracked_professors').select('rmp_id,name,school,term_key,status,nudges_sent'),
   ]);
-  if (t.error) throw t.error;
-  if (p.error) throw p.error;
+  checkResponse(t);
+  checkResponse(p);
   return {
-    terms: t.data.map((r) => ({ key: r.term_key, label: r.label, endDate: r.end_date })),
-    professors: p.data.map((r) => ({
+    terms: t.data!.map((r) => ({ key: r.term_key, label: r.label, endDate: r.end_date })),
+    professors: p.data!.map((r) => ({
       rmpId: r.rmp_id,
       name: r.name,
       school: r.school,
@@ -135,7 +178,7 @@ export async function fetchRemote(): Promise<{ terms: Term[]; professors: Tracke
 }
 
 export async function deleteAccount() {
-  const { error } = await supabase.rpc('delete_my_account');
-  if (error) throw error;
+  const res = await supabase.rpc('delete_my_account');
+  checkResponse(res);
   await signOut();
 }

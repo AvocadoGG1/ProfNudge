@@ -1,6 +1,13 @@
 import type * as Api from './api';
 import type { Reply } from './messaging';
-import { courseKey, type AppState, type Msg, type Term, type TrackedProfessor } from './types';
+import {
+  friendlyErrorMessage,
+  friendlyRejectionMessage,
+  isNetworkError,
+  isPermanentRejection,
+  OFFLINE_SYNC_NOTICE,
+} from './sync-errors';
+import { courseKey, type AppState, type Msg, type SyncNotice, type Term, type TrackedProfessor } from './types';
 
 /**
  * A local change the server hasn't confirmed yet. `userId` is the account it belongs to; null means it
@@ -65,9 +72,17 @@ export function createStore({ api, storage }: Deps) {
 
   /** Local state. Never waits for the network or for a running sync. */
   async function state(): Promise<AppState> {
-    const { pendingEmail, professors, terms, school, courses } = await load();
+    const { pendingEmail, professors, terms, school, courses, syncNotice } = await load();
     const user = await api.storedUser();
-    return { email: user?.email ?? null, pendingEmail, professors, terms, school, courses };
+    return {
+      email: user?.email ?? null,
+      pendingEmail,
+      professors,
+      terms,
+      school,
+      courses,
+      ...(syncNotice ? { syncNotice } : {}),
+    };
   }
 
   /** Hand signed-out changes to this account, and stop showing another account's professors. */
@@ -76,6 +91,7 @@ export function createStore({ api, storage }: Deps) {
       const mine = s.outbox.flatMap((c) => (c.type === 'track' && c.userId === null ? [c.prof] : []));
       s.professors = s.professors.filter((p) => mine.some((m) => m.rmpId === p.rmpId && m.termKey === p.termKey));
       s.terms = s.terms.filter((t) => s.professors.some((p) => p.termKey === t.key));
+      s.syncNotice = undefined;
     }
     s.accountId = userId;
     for (const c of s.outbox) c.userId ??= userId;
@@ -95,32 +111,89 @@ export function createStore({ api, storage }: Deps) {
     }
   }
 
-  /** Push this account's unsynced changes, then take the server's view (it knows email Done/Skip clicks). */
-  async function sync(s: Local): Promise<void> {
+  /**
+   * Push this account's unsynced changes, then take the server's view (it knows email Done/Skip clicks).
+   * Permanent server rejections are dropped from the outbox so later changes and fetchRemote() still run.
+   * Transient/network failures keep the change in the outbox for retry and return a soft notice (or none when quiet).
+   */
+  async function sync(s: Local, { quietOffline = false } = {}): Promise<SyncNotice | undefined> {
     s.syncTriedAt = Date.now();
     await storage.save(s);
-    const user = await api.currentUser();
+    let user: Awaited<ReturnType<Deps['api']['currentUser']>>;
+    try {
+      user = await api.currentUser();
+    } catch (err) {
+      console.warn('[ProfNudge] Session check failed:', err);
+      return quietOffline ? undefined : { kind: 'offline', message: OFFLINE_SYNC_NOTICE };
+    }
     if (!user) {
       // Still signed in, but the session can't be refreshed. Reading now would look like an empty account.
-      if (await api.storedUser()) throw new Error("Couldn't reach ProfNudge. Your changes are saved and will sync later.");
-      return;
+      if (await api.storedUser()) {
+        return quietOffline ? undefined : { kind: 'offline', message: OFFLINE_SYNC_NOTICE };
+      }
+      return undefined;
     }
     adopt(s, user.id);
     await storage.save(s);
+
+    const rejections: string[] = [];
+    let transientFailed = false;
+
     for (const c of s.outbox.filter((c) => c.userId === user.id)) {
-      await push(user.id, c);
-      s.outbox = s.outbox.filter((x) => x !== c);
-      await storage.save(s);
+      try {
+        await push(user.id, c);
+        s.outbox = s.outbox.filter((x) => x !== c);
+        await storage.save(s);
+      } catch (err) {
+        if (isPermanentRejection(err)) {
+          console.warn('[ProfNudge] Dropping permanently rejected change:', c.type, err);
+          s.outbox = s.outbox.filter((x) => x !== c);
+          const message = friendlyRejectionMessage(err, c.type);
+          if (!rejections.includes(message)) rejections.push(message);
+          await storage.save(s);
+        } else {
+          console.warn('[ProfNudge] Sync paused on transient error:', c.type, err);
+          transientFailed = true;
+          break;
+        }
+      }
     }
-    const remote = await api.fetchRemote();
-    Object.assign(s, { pendingEmail: null, terms: remote.terms, professors: remote.professors });
+
+    if (!transientFailed) {
+      try {
+        const remote = await api.fetchRemote();
+        Object.assign(s, { pendingEmail: null, terms: remote.terms, professors: remote.professors });
+      } catch (err) {
+        console.warn('[ProfNudge] fetchRemote failed:', err);
+        transientFailed = true;
+      }
+    }
+
+    if (rejections.length) {
+      const rejectedNotice: SyncNotice = { kind: 'rejected', message: rejections.join(' ') };
+      s.syncNotice = rejectedNotice;
+      await storage.save(s);
+      if (transientFailed && !quietOffline) {
+        return {
+          kind: 'rejected',
+          message: `${rejectedNotice.message} Other changes were saved locally and will sync when you’re back online.`,
+        };
+      }
+      return rejectedNotice;
+    }
+
     await storage.save(s);
+    if (transientFailed) {
+      return quietOffline ? undefined : { kind: 'offline', message: OFFLINE_SYNC_NOTICE };
+    }
+    return undefined;
   }
 
   async function handle(msg: StateMsg): Promise<Reply> {
     const s = await load();
     const user = await api.storedUser();
     if (user) adopt(s, user.id);
+    let notice: SyncNotice | undefined;
 
     /** Account a change belongs to. Signed out, that's the account that has the professor or term, if any. */
     const ownerOf = (termKey: string, rmpId?: number): string | null => {
@@ -143,11 +216,12 @@ export function createStore({ api, storage }: Deps) {
 
       case 'sync':
         if (user && Date.now() - (s.syncTriedAt ?? 0) >= (msg.maxAgeMs ?? 0)) {
-          await sync(s).catch(console.warn); // offline is fine; show local state
+          notice = await sync(s, { quietOffline: true });
         }
         break;
 
       case 'track': {
+        s.syncNotice = undefined;
         const known = s.terms.find((t) => t.key === msg.term.key);
         if (known?.endDate !== msg.term.endDate) {
           if (known) known.endDate = msg.term.endDate;
@@ -156,15 +230,24 @@ export function createStore({ api, storage }: Deps) {
         }
         track(msg.prof, msg.term);
         await storage.save(s);
-        if (user) await sync(s);
+        if (user) notice = await sync(s);
         else if (msg.email) {
-          await api.sendCode(msg.email);
-          await storage.save({ ...s, pendingEmail: msg.email });
+          try {
+            await api.sendCode(msg.email);
+            await storage.save({ ...s, pendingEmail: msg.email });
+          } catch (err) {
+            throw new Error(
+              isNetworkError(err)
+                ? 'Saved locally, but couldn’t send your sign-in code. Check your connection and try again.'
+                : friendlyErrorMessage(err),
+            );
+          }
         }
         break;
       }
 
       case 'trackMany': {
+        s.syncNotice = undefined;
         // No end date was picked here, so keep the one we have, or the server's if it has one.
         let term = s.terms.find((t) => t.key === msg.term.key);
         if (!term) s.terms.push((term = msg.term));
@@ -174,7 +257,7 @@ export function createStore({ api, storage }: Deps) {
           track(prof, term);
         }
         await storage.save(s);
-        if (user) await sync(s);
+        if (user) notice = await sync(s);
         break;
       }
 
@@ -184,6 +267,7 @@ export function createStore({ api, storage }: Deps) {
         break;
 
       case 'untrack': {
+        s.syncNotice = undefined;
         // Queue the removal so a sync deletes the server row too. Otherwise an untrack made
         // while signed out (or offline) is undone when sync pulls the server's copy.
         const { rmpId, termKey } = msg;
@@ -198,59 +282,83 @@ export function createStore({ api, storage }: Deps) {
         });
         s.outbox.push({ type: 'untrack', userId, rmpId, termKey });
         await storage.save(s);
-        if (user) await sync(s);
+        if (user) notice = await sync(s);
         break;
       }
 
       case 'setTermEnd': {
         const t = s.terms.find((x) => x.key === msg.termKey);
         if (!t) throw new Error('Unknown term');
+        const hadNotice = Boolean(s.syncNotice);
+        s.syncNotice = undefined;
         if (t.endDate !== msg.endDate) {
           t.endDate = msg.endDate;
           s.outbox.push({ type: 'term', userId: ownerOf(t.key), term: { ...t } });
           await storage.save(s);
+        } else if (hadNotice) {
+          await storage.save(s);
         }
-        if (user) await sync(s);
+        if (user) notice = await sync(s);
         break;
       }
 
       case 'markDone':
+        s.syncNotice = undefined;
         for (const p of s.professors) {
           if (p.rmpId !== msg.rmpId || p.status !== 'waiting') continue;
           p.status = 'done';
           s.outbox.push({ type: 'done', userId: ownerOf(p.termKey, p.rmpId), rmpId: p.rmpId, termKey: p.termKey });
         }
         await storage.save(s);
-        if (user) await sync(s);
+        if (user) notice = await sync(s);
         break;
 
       case 'signIn':
-        await api.sendCode(msg.email);
+        try {
+          await api.sendCode(msg.email);
+        } catch (err) {
+          throw new Error(friendlyErrorMessage(err));
+        }
         await storage.save({ ...s, pendingEmail: msg.email });
         break;
 
       case 'verifyCode':
         if (!s.pendingEmail) throw new Error('Enter your email first.');
-        await api.verifyCode(s.pendingEmail, msg.code);
-        await sync(s);
+        try {
+          await api.verifyCode(s.pendingEmail, msg.code);
+        } catch (err) {
+          throw new Error(friendlyErrorMessage(err));
+        }
+        s.syncNotice = undefined;
+        notice = await sync(s);
         break;
 
       case 'cancelSignIn':
         await storage.save({ ...s, pendingEmail: null });
         break;
 
+      case 'clearNotice':
+        s.syncNotice = undefined;
+        await storage.save(s);
+        break;
+
       case 'signOut':
+        s.syncNotice = undefined;
         await storage.save(s); // remember whose changes these are
         await api.signOut();
         break;
 
       case 'deleteAccount':
-        await api.deleteAccount();
+        try {
+          await api.deleteAccount();
+        } catch (err) {
+          throw new Error(friendlyErrorMessage(err));
+        }
         // Another account's unsynced changes aren't ours to delete.
         await storage.save({ ...empty(), outbox: s.outbox.filter((c) => c.userId !== user?.id) });
         break;
     }
-    return { ok: true, state: await state() };
+    return { ok: true, state: await state(), ...(notice ? { notice } : {}) };
   }
 
   // State changes and sync both write a full snapshot. Keep them from overwriting one another.

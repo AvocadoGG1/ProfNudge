@@ -41,6 +41,12 @@ export const STATE_KEY = 'profnudge:state';
 /** Key for AppState.courses. */
 export const courseKey = (rmpId: number, termKey: string) => `${rmpId}|${termKey}`;
 
+/** Soft warning or server rejection notice from syncing local changes. */
+export interface SyncNotice {
+  kind: 'offline' | 'rejected';
+  message: string;
+}
+
 export interface AppState {
   email: string | null;
   pendingEmail: string | null; // sign-in code sent, not yet entered
@@ -54,6 +60,8 @@ export interface AppState {
    * with the server's copy.
    */
   courses: Record<string, string>;
+  /** Most recent server rejection notice, kept across background syncs until cleared. */
+  syncNotice?: SyncNotice;
 }
 
 export interface TrackManyItem {
@@ -78,6 +86,7 @@ export type Msg =
   | { type: 'deleteAccount' }
   | { type: 'verifyCode'; code: string }
   | { type: 'cancelSignIn' }
+  | { type: 'clearNotice' }
   // Paste-in. Results come back in Reply.data.
   | { type: 'setSchool'; school: School } // data: none
   | { type: 'searchSchools'; text: string } // data: School[]

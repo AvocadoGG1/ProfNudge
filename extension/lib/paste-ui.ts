@@ -79,6 +79,7 @@ export function createPastePanel(act: (msg: Msg) => Promise<Reply>) {
   function setOpen(open: boolean) {
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
+    if (!open) setError();
   }
 
   function setError(message = '', fallback = false) {

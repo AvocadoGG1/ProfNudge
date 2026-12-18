@@ -31,7 +31,10 @@ button, a.btn { font: inherit; font-size: 12px; cursor: pointer; border-radius: 
 .empty { padding: 24px 16px; text-align: center; color: var(--muted); }
 form { display: flex; gap: 6px; margin-top: 8px; }
 form input { flex: 1; font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
-.err { color: #e03131; font-size: 12px; padding: 0 16px 8px; }
+.err { color: #e03131; font-size: 12px; padding: 8px 16px; }
+.notice { color: var(--muted); font-size: 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.banner { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.banner .icon { padding: 0 4px; line-height: 1; }
 footer { padding: 8px 16px; display: flex; gap: 8px; justify-content: flex-end; }
 
 button.link { border: 0; padding: 0; text-decoration: underline; color: inherit; border-radius: 0; }

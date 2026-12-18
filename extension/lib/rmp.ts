@@ -211,17 +211,21 @@ export const isRatingMutation = (body: string) => /\bmutation\b/i.test(body) && 
  * (reported by the main-world fetch hook) or a thank-you message appears.
  * Leaving the page is NOT success: a failed submit followed by Back must not stop nudges.
  */
-export function waitForSubmitSuccess(doc: Document, timeoutMs = 60_000): Promise<boolean> {
+export function waitForSubmitSuccess(doc: Document, timeoutMs = 60_000, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
     const finish = (ok: boolean) => {
       clearInterval(timer);
       window.removeEventListener('message', onMessage);
+      signal?.removeEventListener('abort', onAbort);
       resolve(ok);
     };
     const onMessage = (e: MessageEvent) => {
       if (e.source === window && e.data?.type === SUBMITTED_MSG) finish(true);
     };
+    const onAbort = () => finish(false);
     window.addEventListener('message', onMessage);
+    signal?.addEventListener('abort', onAbort, { once: true });
     const started = Date.now();
     const timer = setInterval(() => {
       if (/thanks for (rating|your rating)|rating (has been )?submitted/i.test(doc.body.innerText)) finish(true);

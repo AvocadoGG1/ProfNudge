@@ -80,7 +80,7 @@ export type Msg =
   | { type: 'trackMany'; profs: TrackManyItem[]; term: Term }
   | { type: 'untrack'; rmpId: number; termKey: string }
   | { type: 'setTermEnd'; termKey: string; endDate: string }
-  | { type: 'markDone'; rmpId: number }
+  | { type: 'markDone'; rmpId: number; termKey: string }
   | { type: 'signIn'; email: string }
   | { type: 'signOut' }
   | { type: 'deleteAccount' }

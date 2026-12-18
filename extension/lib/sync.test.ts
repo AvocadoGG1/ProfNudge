@@ -11,11 +11,14 @@ import {
 import type { Status, Term, TrackedProfessor } from './types';
 
 const fall: Term = { key: 'fall-2026', label: 'Fall 2026', endDate: '2026-12-15' };
+const spring: Term = { key: 'spring-2027', label: 'Spring 2027', endDate: '2027-05-15' };
 const ada = { rmpId: 1, name: 'Ada', school: 'Test State' };
 const bob = { rmpId: 2, name: 'Bob', school: 'Test State' };
 const prof = (p: typeof ada, status: Status = 'waiting', synced = true): TrackedProfessor =>
   ({ ...p, termKey: fall.key, status, nudgesSent: 0, synced });
-const track = (p: typeof ada, endDate = fall.endDate): StateMsg => ({ type: 'track', prof: p, term: { ...fall, endDate } });
+const track = (p: typeof ada, endDate = fall.endDate, term: Term = fall): StateMsg =>
+  ({ type: 'track', prof: p, term: { ...term, endDate } });
+const done = (p: typeof ada, termKey = fall.key): StateMsg => ({ type: 'markDone', rmpId: p.rmpId, termKey });
 const untrack = (p: typeof ada): StateMsg => ({ type: 'untrack', rmpId: p.rmpId, termKey: fall.key });
 const setEnd = (endDate: string): StateMsg => ({ type: 'setTermEnd', termKey: fall.key, endDate });
 
@@ -92,7 +95,7 @@ function setup() {
       return store.handle({ type: 'verifyCode', code: '123456' });
     },
     end: (id: string) => account(id).terms.get(fall.key)?.endDate,
-    status: (id: string, p: typeof ada) => account(id).profs.get(`${p.rmpId}|${fall.key}`)?.status,
+    status: (id: string, p: typeof ada, termKey = fall.key) => account(id).profs.get(`${p.rmpId}|${termKey}`)?.status,
   };
 }
 
@@ -106,7 +109,7 @@ describe('done', () => {
   it('survives being offline and is pushed on the next sync', async () => {
     t.env.user = 'a';
     await t.send(track(ada));
-    await t.offline({ type: 'markDone', rmpId: 1 }, { type: 'sync' });
+    await t.offline(done(ada), { type: 'sync' });
     expect((await t.store.state()).professors[0]!.status).toBe('done');
     const r = await t.send({ type: 'sync' });
     expect(t.status('a', ada)).toBe('done');
@@ -114,11 +117,37 @@ describe('done', () => {
     expect(t.local().outbox).toEqual([]);
   });
 
+  it('marks only the specified term done when the same professor is tracked in multiple terms', async () => {
+    t.env.user = 'a';
+    await t.send(track(ada, fall.endDate, fall));
+    await t.send(track(ada, spring.endDate, spring));
+
+    await t.offline(done(ada, fall.key));
+    expect(t.local().outbox).toEqual([
+      { type: 'done', userId: 'a', rmpId: ada.rmpId, termKey: fall.key },
+    ]);
+    expect((await t.store.state()).professors.map((p) => [p.termKey, p.status])).toEqual([
+      [fall.key, 'done'],
+      [spring.key, 'waiting'],
+    ]);
+
+    t.api.markDoneRemote.mockClear();
+    const r = await t.send({ type: 'sync' });
+    expect(t.api.markDoneRemote).toHaveBeenCalledTimes(1);
+    expect(t.api.markDoneRemote).toHaveBeenCalledWith('a', ada.rmpId, fall.key);
+    expect(t.status('a', ada, fall.key)).toBe('done');
+    expect(t.status('a', ada, spring.key)).toBe('waiting');
+    expect(r.state!.professors.map((p) => [p.termKey, p.status])).toEqual([
+      [fall.key, 'done'],
+      [spring.key, 'waiting'],
+    ]);
+  });
+
   it('survives being signed out', async () => {
     await t.signIn('a');
     await t.send(track(ada));
     await t.send({ type: 'signOut' });
-    await t.send({ type: 'markDone', rmpId: 1 });
+    await t.send(done(ada));
     await t.signIn('a');
     expect(t.status('a', ada)).toBe('done');
   });
@@ -134,7 +163,7 @@ describe('done', () => {
   it('tracked and reviewed while signed out beats a waiting row', async () => {
     t.seed('a', prof(ada));
     await t.send(track(ada));
-    await t.send({ type: 'markDone', rmpId: 1 });
+    await t.send(done(ada));
     await t.signIn('a');
     expect(t.status('a', ada)).toBe('done');
   });
@@ -270,7 +299,7 @@ describe('getState and sync', () => {
     t.env.user = 'a';
     await t.send(track(ada));
     t.env.expired = true;
-    await t.send({ type: 'markDone', rmpId: 1 }).catch(() => {});
+    await t.send(done(ada)).catch(() => {});
     await t.send({ type: 'sync' });
     expect((await t.store.state()).professors).toHaveLength(1);
     t.env.expired = false;
@@ -282,9 +311,9 @@ describe('getState and sync', () => {
     t.env.user = 'a';
     await t.send(track(ada));
     const syncing = t.send({ type: 'sync' });
-    const done = t.send({ type: 'markDone', rmpId: 1 });
+    const marked = t.send(done(ada));
     const tracked = t.send(track(bob));
-    await Promise.all([syncing, done, tracked]);
+    await Promise.all([syncing, marked, tracked]);
     expect((await t.store.state()).professors.map((p) => p.status)).toEqual(['done', 'waiting']);
     expect([t.status('a', ada), t.status('a', bob)]).toEqual(['done', 'waiting']);
   });
@@ -293,7 +322,7 @@ describe('getState and sync', () => {
 it('a failure midway keeps exactly the changes that have not succeeded', async () => {
   t.env.user = 'a';
   await t.send(track(ada));
-  await t.offline(setEnd('2026-12-18'), track(bob, '2026-12-18'), { type: 'markDone', rmpId: 1 });
+  await t.offline(setEnd('2026-12-18'), track(bob, '2026-12-18'), done(ada));
   t.api.insertProfessor.mockRejectedValueOnce(new Error('boom'));
   t.api.upsertTerm.mockClear();
   await t.send({ type: 'sync' });
@@ -318,7 +347,7 @@ describe('switching accounts', () => {
 
   it("holds one account's offline changes until it signs back in", async () => {
     t.seed('b', prof(ada), { ...fall, endDate: '2026-12-10' });
-    await t.offline(setEnd('2026-12-18'), track(bob, '2026-12-18'), { type: 'markDone', rmpId: 1 });
+    await t.offline(setEnd('2026-12-18'), track(bob, '2026-12-18'), done(ada));
     await t.send({ type: 'signOut' });
     const b = await t.signIn('b');
     expect([t.status('b', ada), t.status('b', bob), t.end('b')]).toEqual(['waiting', undefined, '2026-12-10']);
@@ -360,7 +389,7 @@ describe('switching accounts', () => {
   });
 
   it("deleting an account keeps the other one's unsynced changes", async () => {
-    await t.offline({ type: 'markDone', rmpId: 1 });
+    await t.offline(done(ada));
     await t.send({ type: 'signOut' });
     await t.signIn('b');
     await t.send({ type: 'deleteAccount' });

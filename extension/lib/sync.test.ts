@@ -24,8 +24,8 @@ const setEnd = (endDate: string): StateMsg => ({ type: 'setTermEnd', termKey: fa
 
 /** In-memory server (with the real constraints) and browser storage. */
 function setup() {
-  const db: Record<string, { terms: Map<string, Term>; profs: Map<string, TrackedProfessor> }> = {};
-  const account = (id: string) => (db[id] ??= { terms: new Map(), profs: new Map() });
+  const db: Record<string, { terms: Map<string, Term>; profs: Map<string, TrackedProfessor>; unsubscribed: boolean }> = {};
+  const account = (id: string) => (db[id] ??= { terms: new Map(), profs: new Map(), unsubscribed: false });
   let stored: unknown;
   const env = { user: null as string | null, offline: false, expired: false, db: account };
   const session = () => (env.user ? { id: env.user, email: `${env.user}@x.edu` } : null);
@@ -59,10 +59,11 @@ function setup() {
       const p = account(id).profs.get(`${rmpId}|${termKey}`);
       if (p?.status === 'waiting') p.status = 'done';
     }),
-    fetchRemote: vi.fn(async () => {
+    setUnsubscribed: call((id: string, unsubscribed: boolean) => void (account(id).unsubscribed = unsubscribed)),
+    fetchRemote: vi.fn(async (): Promise<{ terms: Term[]; professors: TrackedProfessor[]; unsubscribed?: boolean }> => {
       if (env.offline) throw new Error('Failed to fetch');
-      const { terms, profs } = account(env.user!);
-      return structuredClone({ terms: [...terms.values()], professors: [...profs.values()] });
+      const { terms, profs, unsubscribed } = account(env.user!);
+      return structuredClone({ terms: [...terms.values()], professors: [...profs.values()], unsubscribed });
     }),
   } satisfies Deps['api'];
 
@@ -96,6 +97,7 @@ function setup() {
     },
     end: (id: string) => account(id).terms.get(fall.key)?.endDate,
     status: (id: string, p: typeof ada, termKey = fall.key) => account(id).profs.get(`${p.rmpId}|${termKey}`)?.status,
+    unsubscribed: (id: string) => account(id).unsubscribed,
   };
 }
 
@@ -615,5 +617,101 @@ describe('error classification helpers', () => {
     expect(friendlyRejectionMessage({ code: '23514', message: 'violates check constraint "tracked_professors_name_check"' })).toBe(
       'Professor name is too long to save (200 characters max).',
     );
+  });
+});
+
+describe('unsubscribed status and account-switch course cleanup (issue #18)', () => {
+  it('syncs unsubscribed status from the server and lets the user re-subscribe', async () => {
+    t.env.db('a').unsubscribed = true;
+    const signedIn = await t.signIn('a');
+    expect(signedIn.state!.unsubscribed).toBe(true);
+
+    const resub = await t.send({ type: 'setUnsubscribed', unsubscribed: false });
+    expect(resub.ok).toBe(true);
+    expect(t.api.setUnsubscribed).toHaveBeenCalledWith('a', false);
+    expect(t.unsubscribed('a')).toBe(false);
+    expect(resub.state!.unsubscribed).toBeFalsy();
+  });
+
+  it('queues setUnsubscribed in the outbox while offline, coalesces duplicates, and survives untrack', async () => {
+    t.env.db('a').unsubscribed = true;
+    await t.signIn('a');
+    await t.send(track(ada));
+    t.env.offline = true;
+
+    const r1 = await t.send({ type: 'setUnsubscribed', unsubscribed: false });
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) throw new Error('expected ok');
+    expect(r1.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
+    expect(r1.state.unsubscribed).toBeFalsy();
+
+    // Toggling again coalesces the earlier unsubscribed outbox entry for the same user.
+    await t.send({ type: 'setUnsubscribed', unsubscribed: true });
+    await t.send({ type: 'setUnsubscribed', unsubscribed: false });
+    await t.send(untrack(ada));
+    expect(t.local().outbox.filter((c) => c.type === 'unsubscribed')).toEqual([
+      { type: 'unsubscribed', userId: 'a', unsubscribed: false },
+    ]);
+
+    t.env.offline = false;
+    t.api.setUnsubscribed.mockClear();
+    const synced = await t.send({ type: 'sync' });
+    expect(synced.ok).toBe(true);
+    expect(t.api.setUnsubscribed).toHaveBeenCalledTimes(1);
+    expect(t.api.setUnsubscribed).toHaveBeenCalledWith('a', false);
+    expect(t.unsubscribed('a')).toBe(false);
+    expect(synced.state!.unsubscribed).toBeFalsy();
+    expect(t.local().outbox).toEqual([]);
+  });
+
+  it('rejects setUnsubscribed when signed out and hides unsubscribed on signOut', async () => {
+    t.env.db('a').unsubscribed = true;
+    await t.signIn('a');
+    expect((await t.store.state()).unsubscribed).toBe(true);
+
+    const signedOut = await t.send({ type: 'signOut' });
+    expect(signedOut.state!.unsubscribed).toBeUndefined();
+    await expect(t.send({ type: 'setUnsubscribed', unsubscribed: false })).rejects.toThrow('Sign in first.');
+
+    // Signing back in restores the server's unsubscribed status.
+    const backIn = await t.signIn('a');
+    expect(backIn.state!.unsubscribed).toBe(true);
+  });
+
+  it('resets unsubscribed and prunes the previous account’s course codes when switching accounts', async () => {
+    t.env.db('a').unsubscribed = true;
+    await t.signIn('a');
+    await t.send({ type: 'trackMany', profs: [{ ...ada, course: 'COMP 110' }], term: fall });
+    expect((await t.store.state()).courses).toEqual({ '1|fall-2026': 'COMP 110' });
+
+    // Even if account B also tracks Ada in fall-2026, account A's course code must not leak.
+    t.seed('b', prof(ada), fall);
+    await t.send({ type: 'signOut' });
+    // Track Bob with a course while signed out: this belongs to whichever account signs in next.
+    await t.send({ type: 'trackMany', profs: [{ ...bob, course: 'MATH 231' }], term: fall });
+    expect((await t.store.state()).courses).toEqual({
+      '1|fall-2026': 'COMP 110',
+      '2|fall-2026': 'MATH 231',
+    });
+
+    // Even if fetchRemote fails on the first sync after switching accounts, adopt() already cleaned up.
+    t.api.fetchRemote.mockRejectedValueOnce(new Error('boom'));
+    const b = await t.signIn('b');
+    expect(b.state!.unsubscribed).toBeFalsy();
+    expect(b.state!.courses).toEqual({ '2|fall-2026': 'MATH 231' });
+
+    // Subsequent successful sync fetches B's Ada without A's course code.
+    const bSynced = await t.send({ type: 'sync' });
+    expect(bSynced.state!.professors.map((p) => p.rmpId).sort()).toEqual([1, 2]);
+    expect(bSynced.state!.courses).toEqual({ '2|fall-2026': 'MATH 231' });
+    expect(bSynced.state!.unsubscribed).toBeFalsy();
+  });
+
+  it('handles older fetchRemote mocks that omit unsubscribed', async () => {
+    t.env.user = 'a';
+    t.api.fetchRemote.mockResolvedValueOnce({ terms: [fall], professors: [prof(ada)] });
+    const r = await t.send({ type: 'sync' });
+    expect(r.ok).toBe(true);
+    expect(r.state!.unsubscribed).toBeFalsy();
   });
 });

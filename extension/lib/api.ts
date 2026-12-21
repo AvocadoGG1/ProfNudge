@@ -156,13 +156,20 @@ export async function markDoneRemote(userId: string, rmpId: number, termKey: str
   checkResponse(res);
 }
 
-export async function fetchRemote(): Promise<{ terms: Term[]; professors: TrackedProfessor[] }> {
-  const [t, p] = await Promise.all([
+export async function setUnsubscribed(userId: string, unsubscribed: boolean) {
+  const res = await supabase.from('user_settings').upsert({ user_id: userId, unsubscribed });
+  checkResponse(res);
+}
+
+export async function fetchRemote(): Promise<{ terms: Term[]; professors: TrackedProfessor[]; unsubscribed?: boolean }> {
+  const [t, p, settings] = await Promise.all([
     supabase.from('terms').select('term_key,label,end_date'),
     supabase.from('tracked_professors').select('rmp_id,name,school,term_key,status,nudges_sent'),
+    supabase.from('user_settings').select('unsubscribed').maybeSingle(),
   ]);
   checkResponse(t);
   checkResponse(p);
+  checkResponse(settings);
   return {
     terms: t.data!.map((r) => ({ key: r.term_key, label: r.label, endDate: r.end_date })),
     professors: p.data!.map((r) => ({
@@ -174,6 +181,7 @@ export async function fetchRemote(): Promise<{ terms: Term[]; professors: Tracke
       nudgesSent: r.nudges_sent,
       synced: true,
     })),
+    unsubscribed: Boolean(settings.data?.unsubscribed),
   };
 }
 

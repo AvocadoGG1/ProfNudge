@@ -62,6 +62,8 @@ export interface AppState {
   courses: Record<string, string>;
   /** Most recent server rejection notice, kept across background syncs until cleared. */
   syncNotice?: SyncNotice;
+  /** True when reminder emails are paused (user unsubscribed). */
+  unsubscribed?: boolean;
 }
 
 export interface TrackManyItem {
@@ -87,6 +89,7 @@ export type Msg =
   | { type: 'verifyCode'; code: string }
   | { type: 'cancelSignIn' }
   | { type: 'clearNotice' }
+  | { type: 'setUnsubscribed'; unsubscribed: boolean }
   // Paste-in. Results come back in Reply.data.
   | { type: 'setSchool'; school: School } // data: none
   | { type: 'searchSchools'; text: string } // data: School[]

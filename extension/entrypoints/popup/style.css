@@ -6,10 +6,11 @@
   --muted: #666;
   --line: #e5e7eb;
   --done: #1e7b45;
+  --err: #c92a2a;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #1b1d22; --fg: #eee; --muted: #9aa; --line: #333; --done: #6fd39b; --link: #748ffc; }
+  :root { --bg: #1b1d22; --fg: #eee; --muted: #9aa; --line: #333; --done: #6fd39b; --link: #748ffc; --err: #ff6b6b; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; width: 360px; font: 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
@@ -29,15 +30,19 @@ section { padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
 .badge.done { color: var(--done); border-color: var(--done); }
 button, a.btn { font: inherit; font-size: 12px; cursor: pointer; border-radius: 999px; padding: 4px 10px; border: 1px solid var(--line); background: transparent; color: var(--fg); text-decoration: none; }
+button:disabled { opacity: .6; cursor: default; }
 .primary { background: var(--brand); color: #fff; border-color: var(--brand); }
 .icon { border: 0; padding: 4px 6px; color: var(--muted); }
 .empty { padding: 24px 16px; text-align: center; color: var(--muted); }
 form { display: flex; gap: 6px; margin-top: 8px; }
 form input { flex: 1; font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
-.err { color: #e03131; font-size: 12px; padding: 8px 16px; }
+.err { color: var(--err); font-size: 12px; padding: 8px 16px; }
 .notice { color: var(--muted); font-size: 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
 .banner { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .banner .icon { padding: 0 4px; line-height: 1; }
+.unsubscribed-banner { align-items: center; color: var(--fg); background: color-mix(in srgb, var(--line) 35%, var(--bg)); }
+.unsubscribed-banner button.link { color: var(--link); font-weight: 600; flex-shrink: 0; }
+.resend-status { margin-top: 6px; }
 footer { padding: 8px 16px; display: flex; gap: 8px; justify-content: flex-end; }
 
 button.link { border: 0; padding: 0; text-decoration: underline; color: inherit; border-radius: 0; }

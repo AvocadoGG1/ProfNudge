@@ -17,6 +17,7 @@ export type Change = { userId: string | null } & (
   | { type: 'term'; term: Term }
   | { type: 'track'; prof: TrackedProfessor; term: Term }
   | { type: 'untrack' | 'done'; rmpId: number; termKey: string }
+  | { type: 'unsubscribed'; unsubscribed: boolean }
 );
 
 export type Local = Omit<AppState, 'email'> & {
@@ -36,7 +37,7 @@ export interface Deps {
     typeof Api,
     | 'storedUser' | 'currentUser' | 'sendCode' | 'verifyCode' | 'signOut' | 'deleteAccount' | 'fetchRemote'
     | 'upsertTerm' | 'insertTerm' | 'insertProfessor' | 'deleteProfessor' | 'markDoneRemote'
-  >;
+  > & Partial<Pick<typeof Api, 'setUnsubscribed'>>;
   storage: { load(): Promise<Stored | undefined>; save(s: Local): Promise<void> };
 }
 
@@ -72,7 +73,7 @@ export function createStore({ api, storage }: Deps) {
 
   /** Local state. Never waits for the network or for a running sync. */
   async function state(): Promise<AppState> {
-    const { pendingEmail, professors, terms, school, courses, syncNotice } = await load();
+    const { pendingEmail, professors, terms, school, courses, syncNotice, unsubscribed } = await load();
     const user = await api.storedUser();
     return {
       email: user?.email ?? null,
@@ -82,6 +83,7 @@ export function createStore({ api, storage }: Deps) {
       school,
       courses,
       ...(syncNotice ? { syncNotice } : {}),
+      ...(user && unsubscribed ? { unsubscribed: true } : {}),
     };
   }
 
@@ -91,6 +93,9 @@ export function createStore({ api, storage }: Deps) {
       const mine = s.outbox.flatMap((c) => (c.type === 'track' && c.userId === null ? [c.prof] : []));
       s.professors = s.professors.filter((p) => mine.some((m) => m.rmpId === p.rmpId && m.termKey === p.termKey));
       s.terms = s.terms.filter((t) => s.professors.some((p) => p.termKey === t.key));
+      const kept = new Set(s.professors.map((p) => courseKey(p.rmpId, p.termKey)));
+      s.courses = Object.fromEntries(Object.entries(s.courses).filter(([k]) => kept.has(k)));
+      s.unsubscribed = false;
       s.syncNotice = undefined;
     }
     s.accountId = userId;
@@ -108,6 +113,8 @@ export function createStore({ api, storage }: Deps) {
         return api.deleteProfessor(userId, c.rmpId, c.termKey);
       case 'done':
         return api.markDoneRemote(userId, c.rmpId, c.termKey);
+      case 'unsubscribed':
+        return api.setUnsubscribed ? api.setUnsubscribed(userId, c.unsubscribed) : Promise.resolve();
     }
   }
 
@@ -148,7 +155,7 @@ export function createStore({ api, storage }: Deps) {
         if (isPermanentRejection(err)) {
           console.warn('[ProfNudge] Dropping permanently rejected change:', c.type, err);
           s.outbox = s.outbox.filter((x) => x !== c);
-          const message = friendlyRejectionMessage(err, c.type);
+          const message = friendlyRejectionMessage(err, c.type === 'unsubscribed' ? undefined : c.type);
           if (!rejections.includes(message)) rejections.push(message);
           await storage.save(s);
         } else {
@@ -162,7 +169,12 @@ export function createStore({ api, storage }: Deps) {
     if (!transientFailed) {
       try {
         const remote = await api.fetchRemote();
-        Object.assign(s, { pendingEmail: null, terms: remote.terms, professors: remote.professors });
+        Object.assign(s, {
+          pendingEmail: null,
+          terms: remote.terms,
+          professors: remote.professors,
+          unsubscribed: remote.unsubscribed ?? false,
+        });
       } catch (err) {
         console.warn('[ProfNudge] fetchRemote failed:', err);
         transientFailed = true;
@@ -276,7 +288,7 @@ export function createStore({ api, storage }: Deps) {
         delete s.courses[courseKey(rmpId, termKey)];
         // Its earlier changes no longer matter.
         s.outbox = s.outbox.filter((c) => {
-          if (c.type === 'term' || c.userId !== userId) return true;
+          if (c.type === 'term' || c.type === 'unsubscribed' || c.userId !== userId) return true;
           const prof = c.type === 'track' ? c.prof : c;
           return prof.rmpId !== rmpId || prof.termKey !== termKey;
         });
@@ -343,8 +355,20 @@ export function createStore({ api, storage }: Deps) {
         await storage.save(s);
         break;
 
+      case 'setUnsubscribed': {
+        if (!user) throw new Error('Sign in first.');
+        s.syncNotice = undefined;
+        s.unsubscribed = msg.unsubscribed;
+        s.outbox = s.outbox.filter((c) => !(c.type === 'unsubscribed' && c.userId === user.id));
+        s.outbox.push({ type: 'unsubscribed', userId: user.id, unsubscribed: msg.unsubscribed });
+        await storage.save(s);
+        notice = await sync(s);
+        break;
+      }
+
       case 'signOut':
         s.syncNotice = undefined;
+        s.unsubscribed = false;
         await storage.save(s); // remember whose changes these are
         await api.signOut();
         break;

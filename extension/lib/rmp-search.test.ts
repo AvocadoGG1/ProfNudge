@@ -371,13 +371,13 @@ describe('roster cache', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
-  it('discards the old cache on refresh and stores a nonempty partial roster', async () => {
+  it('replaces the old cache on refresh and stores a nonempty partial roster', async () => {
     const { key, local } = mockStorage({ fetchedAt: Date.now(), profs: [{ rmpId: 2 }] });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(page([1], 3, null)));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     expect(await getRoster(school, { force: true })).toMatchObject([{ rmpId: 1 }]);
-    expect(local.remove).toHaveBeenCalledWith(key);
+    expect(local.remove).not.toHaveBeenCalledWith(key);
     expect(local.set).toHaveBeenCalledWith({
       [key]: { fetchedAt: expect.any(Number), profs: [expect.objectContaining({ rmpId: 1 })] },
     });

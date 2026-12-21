@@ -1,5 +1,6 @@
 import { unmountReviewPanel } from '@/lib/review-ui';
 import { createRmpRouter } from '@/lib/rmp-route';
+import { unmountTrackButton } from '@/lib/track-ui';
 
 export default defineContentScript({
   matches: ['https://www.ratemyprofessors.com/*'],
@@ -20,6 +21,7 @@ export default defineContentScript({
       clearTimeout(timer);
       obs.disconnect();
       unmountReviewPanel();
+      unmountTrackButton();
     });
     ctx.addEventListener(window, 'wxt:locationchange', () => void route());
     void route();

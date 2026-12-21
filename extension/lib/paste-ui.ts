@@ -233,7 +233,24 @@ export function createPastePanel(act: (msg: Msg) => Promise<Reply>) {
           h('span', {}, h('strong', {}, fullName(prof)), h('span', { class: 'muted' }, details)),
         );
       });
-      if (ambiguous) return h('fieldset', {}, h('legend', {}, `Choose a match for “${row.matchedText}”`), ...candidates);
+      if (ambiguous) {
+        const none = h('input', {
+          type: 'radio',
+          name: `paste-match-${index}`,
+          checked: !row.selected || alreadyTracked(row.selected),
+          disabled: busy,
+        });
+        none.addEventListener('change', () => {
+          if (!none.checked) return;
+          row.selected = null;
+          updateTrackButton();
+        });
+        const skip = h('label', { class: 'paste-candidate' },
+          none,
+          h('span', { class: 'muted' }, 'None of these'),
+        );
+        return h('fieldset', {}, h('legend', {}, `Choose a match for “${row.matchedText}”`), ...candidates, skip);
+      }
       const possible = row.confidence === 'possible';
       return h('div', {}, candidates[0]!, possible && h('div', { class: 'muted paste-possible' }, 'Possible match'));
     }));
@@ -247,7 +264,14 @@ export function createPastePanel(act: (msg: Msg) => Promise<Reply>) {
     if (match && (match.confidence !== 'ambiguous' || !match.selected || match.selected.rmpId === prof.rmpId)) {
       match.selected = prof;
     } else {
-      if (match) match.candidates = match.candidates.filter((candidate) => candidate.rmpId !== prof.rmpId);
+      if (match) {
+        match.candidates = match.candidates.filter((candidate) => candidate.rmpId !== prof.rmpId);
+        if (match.candidates.length === 0) {
+          rows = rows.filter((row) => row !== match);
+        } else if (match.candidates.length === 1) {
+          match.confidence = 'confident';
+        }
+      }
       rows.push({
         candidates: [prof],
         confidence: 'confident',

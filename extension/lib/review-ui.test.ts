@@ -121,6 +121,10 @@ describe('review panel', () => {
     expect(sendMock).toHaveBeenCalledOnce();
     expect(sendMock).toHaveBeenCalledWith({ type: 'markDone', rmpId: 7, termKey: 'fall-2026' });
     expect(panel()?.textContent).toContain('Thanks, marked as reviewed');
+    const closeBtn = panel()?.querySelector<HTMLButtonElement>('.head button.x');
+    expect(closeBtn).not.toBeNull();
+    expect(closeBtn!.getAttribute('type')).toBe('button');
+    expect(closeBtn!.getAttribute('aria-label')).toBe('Close');
     expect(host()).not.toBeNull();
 
     await vi.advanceTimersByTimeAsync(SUBMIT_DISMISS_MS);
@@ -189,5 +193,56 @@ describe('review panel', () => {
     const minimizeBtn = root().querySelector<HTMLButtonElement>('.head button.x');
     expect(minimizeBtn).not.toBeNull();
     expect(minimizeBtn!.getAttribute('aria-label')).toBe('Minimize');
+  });
+
+  it('re-enables prompt recomposition after clearing an edited comment textarea', async () => {
+    mountRmpForm();
+    await mountReviewPanel(prof);
+
+    const promptInput = root().querySelector<HTMLInputElement>('.prompt input[type="text"]')!;
+    const comment = root().querySelector<HTMLTextAreaElement>('#pn-comment')!;
+
+    promptInput.value = 'explaining hard topics clearly';
+    promptInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(comment.value).toContain('explaining hard topics clearly');
+
+    comment.value = 'My custom draft';
+    comment.dispatchEvent(new Event('input', { bubbles: true }));
+    promptInput.value = 'giving helpful feedback';
+    promptInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(comment.value).toBe('My custom draft');
+
+    comment.value = '';
+    comment.dispatchEvent(new Event('input', { bubbles: true }));
+    promptInput.value = 'clear lectures';
+    promptInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(comment.value).toContain('clear lectures');
+  });
+
+  it('syncs swapped or cleared tags on re-fill while leaving untouched RMP tags alone', async () => {
+    mountRmpForm();
+    const rmpTag = (name: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+    rmpTag('Hilarious').click();
+
+    await mountReviewPanel(prof);
+    // Filling without selecting any tags in ProfNudge leaves manually checked RMP tags alone.
+    button('Fill the RMP form').click();
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    expect(rmpTag('Hilarious').checked).toBe(true);
+
+    // Reopen, pick Caring, fill -> replaces Hilarious with Caring.
+    fab()!.click();
+    button('Caring').click();
+    button('Fill the RMP form').click();
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    expect(rmpTag('Hilarious').checked).toBe(false);
+    expect(rmpTag('Caring').checked).toBe(true);
+
+    // Reopen, deselect Caring so no tags remain selected, fill -> unchecks Caring.
+    fab()!.click();
+    button('Caring').click();
+    button('Fill the RMP form').click();
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    expect(rmpTag('Caring').checked).toBe(false);
   });
 });

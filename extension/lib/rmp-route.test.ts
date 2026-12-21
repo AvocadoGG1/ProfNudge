@@ -1,8 +1,13 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { send } from './messaging';
 import { REVIEW_HOST_ID, unmountReviewPanel } from './review-ui';
 import { createRmpRouter, pickWaitingProfessor } from './rmp-route';
+import { unmountTrackButton } from './track-ui';
 import type { AppState, Term, TrackedProfessor } from './types';
+
+vi.mock('./messaging', () => ({ send: vi.fn() }));
+const sendMock = vi.mocked(send);
 
 const spring26: Term = { key: 'spring-2026', label: 'Spring 2026', endDate: '2026-05-15' };
 const fall26: Term = { key: 'fall-2026', label: 'Fall 2026', endDate: '2026-12-15' };
@@ -29,7 +34,10 @@ const makeState = (professors: TrackedProfessor[], terms: Term[]): AppState => (
 
 afterEach(() => {
   unmountReviewPanel();
+  unmountTrackButton();
+  sendMock.mockReset();
   document.body.innerHTML = '';
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -198,5 +206,73 @@ describe('createRmpRouter', () => {
 
     expect(mountReview).not.toHaveBeenCalled();
     expect(schedule).toHaveBeenCalledOnce();
+  });
+
+  it('updates the mounted Track button when background sync resolves on /professor/<id> without disturbing an open dialog', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 1) });
+    document.body.innerHTML = `
+      <div class="NameTitle__Wrapper-x"><div class="NameTitle__Name-x">Ada Lovelace</div></div>
+      <a href="/school/157">Test State</a>`;
+
+    const initial = makeState([tracked(7, fall26.key, 'waiting')], [fall26]);
+    const synced = makeState([tracked(7, fall26.key, 'done')], [fall26]);
+    sendMock.mockResolvedValueOnce({ ok: true, state: initial });
+
+    let releaseSync!: (state: AppState) => void;
+    const sync = vi.fn(
+      () =>
+        new Promise<{ ok: true; state: AppState }>((resolve) => {
+          releaseSync = (state) => resolve({ ok: true, state });
+        }),
+    );
+
+    const route = createRmpRouter({
+      getPath: () => '/professor/7',
+      sync,
+      unmountReview: vi.fn(),
+    });
+
+    await route();
+    const shadow = document.getElementById('profnudge-track')!.shadowRoot!;
+    expect([...shadow.querySelectorAll('.wrap span')].map((el) => el.textContent)).toEqual(['✓ Tracked for Fall 2026']);
+
+    // Open the Track dialog before background sync completes.
+    shadow.querySelector<HTMLButtonElement>('.wrap button')!.click();
+    const backdrop = shadow.querySelector('.backdrop');
+    expect(backdrop).not.toBeNull();
+
+    releaseSync(synced);
+    await vi.waitFor(() =>
+      expect([...shadow.querySelectorAll('.wrap span')].map((el) => el.textContent)).toEqual(['✓ Reviewed for Fall 2026']),
+    );
+    expect(shadow.querySelector('.backdrop')).toBe(backdrop);
+  });
+
+  it('ignores stale background sync results after navigating away from /professor/<id>', async () => {
+    let path = '/professor/7';
+    let releaseFirstSync!: () => void;
+    const updateTrack = vi.fn();
+    const sync = vi.fn(
+      () =>
+        new Promise<{ ok: true; state: AppState }>((resolve) => {
+          releaseFirstSync = () => resolve({ ok: true, state: makeState([tracked(7, fall26.key, 'done')], [fall26]) });
+        }),
+    );
+
+    const route = createRmpRouter({
+      getPath: () => path,
+      sync,
+      mountTrack: vi.fn(async () => {}),
+      updateTrack,
+      unmountReview: vi.fn(),
+    });
+
+    await route();
+    path = '/professor/8';
+    releaseFirstSync();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(updateTrack).not.toHaveBeenCalled();
   });
 });

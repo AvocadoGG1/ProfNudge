@@ -2,6 +2,25 @@
 
 import { isDue, MAX_NUDGES } from './schedule.ts';
 
+/** Constant-time string comparison. */
+export function constantTimeEqual(a: string, b: string): boolean {
+  let diff = a.length ^ b.length;
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    diff |= (a.charCodeAt(i) | 0) ^ (b.charCodeAt(i) | 0);
+  }
+  return diff === 0;
+}
+
+export type CronAuthResult = 'ok' | 'unconfigured' | 'forbidden';
+
+/** Verify the `Authorization: Bearer <CRON_SECRET>` header in constant time. */
+export function isAuthorizedCron(authHeader: string | null, secret: string | undefined): CronAuthResult {
+  if (!secret) return 'unconfigured';
+  if (!authHeader) return 'forbidden';
+  return constantTimeEqual(authHeader, `Bearer ${secret}`) ? 'ok' : 'forbidden';
+}
+
 export interface NudgeRow {
   id: string;
   user_id: string;
@@ -150,13 +169,16 @@ export interface NudgeEmailItem {
 
 /** Pure formatting for the nudge email (subject, HTML, plain text) so it can be unit-tested without Deno. */
 export function formatNudgeEmail(links: NudgeEmailItem[], unsub: string, maxNudges = MAX_NUDGES) {
-  const items = links.map(({ row: r, done, skip }) => `
+  const items = links.map(({ row: r, done, skip }) => {
+    const meta = [r.school, r.terms.label].map((s) => s?.trim()).filter(Boolean).map(esc).join(' · ');
+    return `
 <tr><td style="padding:12px 0;border-bottom:1px solid #eee">
-  <strong>${esc(r.name)}</strong><br><span style="color:#666;font-size:13px">${esc(r.school)} · ${esc(r.terms.label)}</span><br>
+  <strong>${esc(r.name)}</strong>${meta ? `<br><span style="color:#666;font-size:13px">${meta}</span>` : ''}<br>
   <a href="${RMP}/add/professor-rating/${r.rmp_id}" style="display:inline-block;margin-top:8px;background:#3b5bdb;color:#fff;padding:8px 16px;border-radius:999px;text-decoration:none;font-weight:600">Review now</a>
   &nbsp;<a href="${done}" style="color:#666;font-size:13px">Already reviewed</a>
   &nbsp;·&nbsp;<a href="${skip}" style="color:#666;font-size:13px">Skip</a>
-</td></tr>`);
+</td></tr>`;
+  });
   const n = links.length;
   const termLabels = [...new Set(links.map(({ row }) => row.terms.label))];
   const pluralTerms = termLabels.length !== 1;
@@ -186,21 +208,24 @@ export function formatNudgeEmail(links: NudgeEmailItem[], unsub: string, maxNudg
       ? 'How was your professor? Your review helps the next students pick their classes, and ProfNudge fills in the form for you. It takes about a minute.'
       : `How were your ${n} professors? Your reviews help the next students pick their classes, and ProfNudge fills in the form for you. About a minute each.`,
     '',
-    ...links.flatMap(({ row: r, done, skip }) => [
-      rule,
-      `👩‍🏫 ${r.name}`,
-      ...(r.school ? [`   ${r.school}`] : []),
-      '',
-      '   ✏️ Leave a review:',
-      `   ${RMP}/add/professor-rating/${r.rmp_id}`,
-      '',
-      '   ✅ Already reviewed:',
-      `   ${done}`,
-      '',
-      '   ⏭️ Skip this professor:',
-      `   ${skip}`,
-      '',
-    ]),
+    ...links.flatMap(({ row: r, done, skip }) => {
+      const meta = [r.school, r.terms.label].map((s) => s?.trim()).filter(Boolean).join(' · ');
+      return [
+        rule,
+        `👩‍🏫 ${r.name}`,
+        ...(meta ? [`   ${meta}`] : []),
+        '',
+        '   ✏️ Leave a review:',
+        `   ${RMP}/add/professor-rating/${r.rmp_id}`,
+        '',
+        '   ✅ Already reviewed:',
+        `   ${done}`,
+        '',
+        '   ⏭️ Skip this professor:',
+        `   ${skip}`,
+        '',
+      ];
+    }),
     rule,
     '',
     `At most ${reminderLimit} per class. ProfNudge never sees your review.`,

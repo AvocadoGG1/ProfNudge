@@ -2,7 +2,7 @@
 // Invoked by pg_cron (see supabase/migrations/*_cron.sql) with `Authorization: Bearer <CRON_SECRET>`.
 
 import { adminClient } from '../_shared/db.ts';
-import { formatNudgeEmail, type NudgeRow, runNudges } from '../_shared/nudges.ts';
+import { formatNudgeEmail, isAuthorizedCron, type NudgeRow, runNudges } from '../_shared/nudges.ts';
 import { MAX_NUDGES } from '../_shared/schedule.ts';
 import { actionUrl, confirmUrl } from '../_shared/tokens.ts';
 
@@ -28,9 +28,9 @@ async function renderEmail(userId: string, rows: NudgeRow[]) {
 const SEND_HTML = Deno.env.get('EMAIL_HTML') === 'true';
 
 Deno.serve(async (req) => {
-  if (req.headers.get('Authorization') !== `Bearer ${Deno.env.get('CRON_SECRET')}`) {
-    return new Response('forbidden', { status: 403 });
-  }
+  const auth = isAuthorizedCron(req.headers.get('Authorization'), Deno.env.get('CRON_SECRET'));
+  if (auth === 'unconfigured') return new Response('CRON_SECRET is not set', { status: 500 });
+  if (auth === 'forbidden') return new Response('forbidden', { status: 403 });
 
   const db = adminClient();
   const today = new Date().toISOString().slice(0, 10);

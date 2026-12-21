@@ -2,6 +2,8 @@
 // Token = base64url(HMAC-SHA256(ACTION_SECRET, "<action>:<target>")), truncated to 128 bits
 // so the links stay short enough to read in a plain-text email.
 
+import { constantTimeEqual } from './nudges.ts';
+
 export type Action = 'done' | 'skip' | 'unsub';
 
 const enc = new TextEncoder();
@@ -21,14 +23,6 @@ async function fullSig(action: Action, target: string) {
   return b64url(await crypto.subtle.sign('HMAC', await key(), enc.encode(`${action}:${target}`)));
 }
 
-/** Constant-time string comparison. */
-function same(a: string, b: string) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
 export async function sign(action: Action, target: string): Promise<string> {
   return (await fullSig(action, target)).slice(0, SHORT_LEN);
 }
@@ -37,7 +31,7 @@ export async function sign(action: Action, target: string): Promise<string> {
 export async function verify(action: Action, target: string, token: string): Promise<boolean> {
   try {
     const full = await fullSig(action, target);
-    return same(token, full.slice(0, SHORT_LEN)) || same(token, full);
+    return constantTimeEqual(token, full.slice(0, SHORT_LEN)) || constantTimeEqual(token, full);
   } catch {
     return false;
   }

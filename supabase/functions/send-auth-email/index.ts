@@ -10,8 +10,8 @@
 import { Webhook } from 'npm:standardwebhooks@1.0.0';
 
 interface HookPayload {
-  user: { email: string };
-  email_data: { token: string; email_action_type: string };
+  user?: { email?: unknown };
+  email_data?: { token?: unknown; email_action_type?: string };
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -34,6 +34,8 @@ const fail = (status: number, message: string) =>
   Response.json({ error: { http_code: status, message } }, { status });
 
 Deno.serve(async (req) => {
+  if (req.method !== 'POST') return fail(405, 'Method not allowed');
+
   const secret = Deno.env.get('SEND_EMAIL_HOOK_SECRET');
   if (!secret) return fail(500, 'SEND_EMAIL_HOOK_SECRET is not set');
 
@@ -48,14 +50,33 @@ Deno.serve(async (req) => {
     return fail(401, 'Invalid hook signature');
   }
 
-  const { subject, html, text } = render(payload.email_data.token);
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${Deno.env.get('RESEND_API_KEY')}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: Deno.env.get('MAIL_FROM'), to: payload.user.email, subject, html, text }),
-  });
+  const resendApiKey = Deno.env.get('RESEND_API_KEY');
+  if (!resendApiKey) return fail(500, 'RESEND_API_KEY is not set');
+  const mailFrom = Deno.env.get('MAIL_FROM');
+  if (!mailFrom) return fail(500, 'MAIL_FROM is not set');
+
+  const email = payload?.user?.email;
+  const token = payload?.email_data?.token;
+  if (typeof email !== 'string' || !email || typeof token !== 'string' || !token) {
+    return fail(400, 'Missing user email or token');
+  }
+
+  const { subject, html, text } = render(token);
+  let res: Response;
+  try {
+    res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${resendApiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: mailFrom, to: email, subject, html, text }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (e) {
+    const detail = `Resend request failed: ${(e as Error)?.message ?? String(e)}`;
+    console.error(detail);
+    return fail(502, detail);
+  }
   if (!res.ok) {
-    const detail = `Resend returned ${res.status}: ${await res.text()}`;
+    const detail = `Resend returned ${res.status}: ${await res.text().catch(() => '')}`;
     console.error(detail);
     return fail(502, detail);
   }

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatNudgeEmail, type NudgeDeps, type NudgeRow, runNudges } from '../../supabase/functions/_shared/nudges.ts';
+import {
+  constantTimeEqual,
+  formatNudgeEmail,
+  isAuthorizedCron,
+  type NudgeDeps,
+  type NudgeRow,
+  runNudges,
+} from '../../supabase/functions/_shared/nudges.ts';
 import { isDue, MAX_NUDGES } from '../../supabase/functions/_shared/schedule.ts';
 
 const TODAY = '2026-12-15';
@@ -201,5 +208,70 @@ describe('formatNudgeEmail', () => {
     const single = formatNudgeEmail([link(row(1))], 'https://x.test/unsub', 1);
     expect(single.html).toContain('You get at most 1 reminder per class.');
     expect(single.text).toContain('At most 1 reminder per class.');
+  });
+
+  it('includes both school and term label in plain text and HTML when both are present', () => {
+    const email = formatNudgeEmail(
+      [
+        link(row(1, { name: 'Dr. Ada', school: 'CSUN', terms: { label: 'Fall 2026', end_date: ENDED } })),
+        link(row(2, { name: 'Dr. Ada', school: 'CSUN', terms: { label: 'Summer 2026', end_date: '2026-08-20' } })),
+      ],
+      'https://x.test/unsub',
+    );
+    expect(email.text).toContain('👩‍🏫 Dr. Ada\n   CSUN · Fall 2026\n');
+    expect(email.text).toContain('👩‍🏫 Dr. Ada\n   CSUN · Summer 2026\n');
+    expect(email.html).toContain('>CSUN · Fall 2026</span>');
+    expect(email.html).toContain('>CSUN · Summer 2026</span>');
+  });
+
+  it('omits the separator cleanly when school or term label is empty', () => {
+    const noSchool = formatNudgeEmail([link(row(1, { school: '' }))], 'https://x.test/unsub');
+    expect(noSchool.text).toContain('👩‍🏫 Prof 1\n   Fall 2026\n');
+    expect(noSchool.text).not.toContain('· Fall 2026');
+    expect(noSchool.html).toContain('>Fall 2026</span>');
+    expect(noSchool.html).not.toContain(' · Fall 2026');
+
+    const noTerm = formatNudgeEmail(
+      [link(row(1, { school: 'CSUN', terms: { label: '', end_date: ENDED } }))],
+      'https://x.test/unsub',
+    );
+    expect(noTerm.text).toContain('👩‍🏫 Prof 1\n   CSUN\n');
+    expect(noTerm.text).not.toContain('CSUN ·');
+    expect(noTerm.html).toContain('>CSUN</span>');
+    expect(noTerm.html).not.toContain('CSUN ·');
+
+    const neither = formatNudgeEmail(
+      [link(row(1, { school: '', terms: { label: '', end_date: ENDED } }))],
+      'https://x.test/unsub',
+    );
+    expect(neither.text).toContain('👩‍🏫 Prof 1\n\n   ✏️ Leave a review:');
+    expect(neither.html).toContain('<strong>Prof 1</strong><br>\n');
+    expect(neither.html).not.toContain(' · ');
+  });
+});
+
+describe('constantTimeEqual & isAuthorizedCron', () => {
+  it('compares strings accurately across equal, different, and differing-length inputs', () => {
+    expect(constantTimeEqual('secret', 'secret')).toBe(true);
+    expect(constantTimeEqual('', '')).toBe(true);
+    expect(constantTimeEqual('secret', 'secreT')).toBe(false);
+    expect(constantTimeEqual('secret', 'secret1')).toBe(false);
+    expect(constantTimeEqual('secret', 'secret\0')).toBe(false);
+    expect(constantTimeEqual('short', 'much-longer')).toBe(false);
+  });
+
+  it('returns unconfigured when CRON_SECRET is unset or empty, even if Authorization is Bearer undefined', () => {
+    expect(isAuthorizedCron('Bearer undefined', undefined)).toBe('unconfigured');
+    expect(isAuthorizedCron('Bearer ', '')).toBe('unconfigured');
+    expect(isAuthorizedCron(null, undefined)).toBe('unconfigured');
+  });
+
+  it('returns ok only for an exact Bearer token match and forbidden otherwise', () => {
+    expect(isAuthorizedCron('Bearer top-secret', 'top-secret')).toBe('ok');
+    expect(isAuthorizedCron('Bearer wrong-secret', 'top-secret')).toBe('forbidden');
+    expect(isAuthorizedCron('Bearer top-secret ', 'top-secret')).toBe('forbidden');
+    expect(isAuthorizedCron('bearer top-secret', 'top-secret')).toBe('forbidden');
+    expect(isAuthorizedCron('top-secret', 'top-secret')).toBe('forbidden');
+    expect(isAuthorizedCron(null, 'top-secret')).toBe('forbidden');
   });
 });

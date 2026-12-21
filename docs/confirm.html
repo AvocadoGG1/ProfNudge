@@ -6,12 +6,12 @@
 <meta name="robots" content="noindex">
 <title>ProfNudge</title>
 <style>
-  :root { color-scheme: light dark; --bg: #fff; --fg: #111; --muted: #666; --accent: #3b5bdb; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111; --fg: #eee; --muted: #aaa; --accent: #748ffc; } }
+  :root { color-scheme: light dark; --bg: #fff; --fg: #111; --muted: #666; --accent: #3b5bdb; --accent-fg: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111; --fg: #eee; --muted: #aaa; --accent: #748ffc; --accent-fg: #111; } }
   body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif;
          display: grid; place-items: center; min-height: 90vh; padding: 16px; }
   main { max-width: 420px; text-align: center; }
-  button { font: inherit; font-weight: 600; background: var(--accent); color: #fff; border: 0;
+  button { font: inherit; font-weight: 600; background: var(--accent); color: var(--accent-fg); border: 0;
            border-radius: 999px; padding: 10px 20px; cursor: pointer; }
   button:disabled { opacity: .6; cursor: default; }
   p { color: var(--muted); }
@@ -20,7 +20,7 @@
 <body>
 <main>
   <h1 id="title">ProfNudge</h1>
-  <p id="msg"></p>
+  <p id="msg" role="status" aria-live="polite"></p>
   <button id="go" hidden></button>
 </main>
 <script>

@@ -4,8 +4,24 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const html = readFileSync(resolve(import.meta.dirname, '../../docs/confirm.html'), 'utf8');
+const style = html.match(/<style>([\s\S]*?)<\/style>/)![1]!;
 const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]!;
 const bodyHtml = html.match(/<body>([\s\S]*?)<script>/)![1]!;
+
+function relativeLuminance(hex: string): number {
+  const raw = hex.replace('#', '');
+  const full = raw.length === 3 ? raw.split('').map((c) => c + c).join('') : raw;
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const s = parseInt(full.slice(i, i + 2), 16) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function contrastRatio(a: string, b: string): number {
+  const [l1, l2] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (l1! + 0.05) / (l2! + 0.05);
+}
 
 function mountConfirm(query = '?a=done&t=prof-1&k=sig-123') {
   window.history.replaceState({}, '', `/confirm.html${query}`);
@@ -63,5 +79,28 @@ describe('docs/confirm.html', () => {
     expect(msg.textContent).toBe('Nothing to change — this professor is already marked as reviewed.');
     expect(go.hidden).toBe(true);
     expect(go.disabled).toBe(false);
+  });
+
+  it('marks the status message as a polite ARIA live region', () => {
+    const { msg } = mountConfirm();
+    expect(msg.getAttribute('role')).toBe('status');
+    expect(msg.getAttribute('aria-live')).toBe('polite');
+  });
+
+  it('meets WCAG AA (>= 4.5:1) button text contrast in both light and dark modes', () => {
+    const lightRoot = style.match(/:root\s*\{([^}]+)\}/)![1]!;
+    const darkRoot = style.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]+)\}/)![1]!;
+    const buttonRule = style.match(/button\s*\{([^}]+)\}/)![1]!;
+
+    expect(buttonRule).toContain('background: var(--accent)');
+    expect(buttonRule).toContain('color: var(--accent-fg)');
+
+    const lightBg = lightRoot.match(/--accent:\s*(#[0-9a-fA-F]{3,6})/)![1]!;
+    const lightFg = lightRoot.match(/--accent-fg:\s*(#[0-9a-fA-F]{3,6})/)![1]!;
+    const darkBg = darkRoot.match(/--accent:\s*(#[0-9a-fA-F]{3,6})/)![1]!;
+    const darkFg = darkRoot.match(/--accent-fg:\s*(#[0-9a-fA-F]{3,6})/)![1]!;
+
+    expect(contrastRatio(lightBg, lightFg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(darkBg, darkFg)).toBeGreaterThanOrEqual(4.5);
   });
 });

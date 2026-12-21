@@ -91,6 +91,7 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
   const tags = new Set<string>();
   const answers: Record<string, string> = {};
   let commentEdited = false;
+  let tagsTouched = false;
 
   const courseInput = h('input', { id: 'pn-course', type: 'text', list: 'pn-courses', placeholder: courses[0] ?? 'e.g. COMP 110' });
   courseInput.value = local?.courses?.[courseKey(prof.rmpId, prof.termKey)] ?? '';
@@ -102,7 +103,7 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
   const counter = h('div', { class: 'muted counter' });
   const updateCounter = () => (counter.textContent = `${comment.value.length}/${MAX_COMMENT}`);
   comment.addEventListener('input', () => {
-    commentEdited = true;
+    commentEdited = comment.value !== '';
     updateCounter();
   });
   const recompose = () => {
@@ -158,7 +159,13 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
     chipGroup('pn-credit-label', 'Taken for credit?', chips(YN, credit, 1, noop)),
     chipGroup('pn-books-label', 'Textbook used?', chips(YN, books, 1, noop)),
     chipGroup('pn-attend-label', 'Attendance mandatory?', chips(YN, attend, 1, noop)),
-    chipGroup('pn-tags-label', `Tags (up to ${MAX_TAGS})`, chips(Object.keys(TAGS), tags, MAX_TAGS, noop)),
+    chipGroup(
+      'pn-tags-label',
+      `Tags (up to ${MAX_TAGS})`,
+      chips(Object.keys(TAGS), tags, MAX_TAGS, () => {
+        tagsTouched = true;
+      }),
+    ),
     h('div', { class: 'field-label' }, 'Finish these sentences (skip any)'),
     ...promptRows,
     h('label', { for: 'pn-comment' }, 'Your review (edit freely)'),
@@ -183,7 +190,7 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
           'div',
           { class: 'head' },
           titleBlock(),
-          h('button', { class: 'x', title: 'Close', onclick: () => cleanup() }, '×'),
+          h('button', { type: 'button', class: 'x', title: 'Close', 'aria-label': 'Close', onclick: () => cleanup() }, '×'),
         ),
         h('div', { class: 'ok', role: 'status' }, SUBMITTED_TEXT),
       );
@@ -205,6 +212,7 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
       attendance: one(attend),
       grade: grade.value || undefined,
       tags: [...tags],
+      syncTags: tagsTouched || tags.size > 0,
       comment: comment.value,
     };
     fillBtn.disabled = true;

@@ -14,7 +14,7 @@ export default defineContentScript({
     window.fetch = async function (this: unknown, ...args: Parameters<typeof fetch>) {
       const res = await original.apply(this, args);
       const body = args[1]?.body;
-      if (typeof body === 'string' && isRatingMutation(body)) {
+      if (res.ok && typeof body === 'string' && isRatingMutation(body)) {
         res
           .clone()
           .json()

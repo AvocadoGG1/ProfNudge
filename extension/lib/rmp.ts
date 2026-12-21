@@ -77,6 +77,7 @@ export interface ReviewDraft {
   attendance?: YesNo;
   grade?: string;
   tags: string[]; // display labels from TAGS
+  syncTags?: boolean;
   comment: string;
 }
 
@@ -117,10 +118,21 @@ function closeSelect(doc: Document, inputId: string) {
   (input as HTMLElement | null)?.blur();
 }
 
-async function chooseOption(doc: Document, inputId: string, label: string): Promise<boolean> {
+const normalizeCourse = (s: string) => s.trim().toLowerCase().replace(/[\s-]+/g, '');
+
+async function chooseOption(
+  doc: Document,
+  inputId: string,
+  label: string,
+  normalize?: (s: string) => string,
+): Promise<boolean> {
   const opts = await openSelect(doc, inputId);
   const want = label.trim().toLowerCase();
-  const opt = opts.find((o) => o.textContent?.trim().toLowerCase() === want);
+  let opt = opts.find((o) => o.textContent?.trim().toLowerCase() === want);
+  if (!opt && normalize) {
+    const normalizedWant = normalize(label);
+    if (normalizedWant) opt = opts.find((o) => normalize(o.textContent ?? '') === normalizedWant);
+  }
   if (!opt) {
     closeSelect(doc, inputId);
     return false;
@@ -148,7 +160,7 @@ export async function fillForm(doc: Document, d: ReviewDraft): Promise<string[]>
   const radio = (n: string, v: YesNo) => doc.getElementById(`${n}-${v}`) as HTMLInputElement | null;
 
   if (d.course) {
-    if (!(await chooseOption(doc, 'class', d.course))) missed.push(`course "${d.course}"`);
+    if (!(await chooseOption(doc, 'class', d.course, normalizeCourse))) missed.push(`course "${d.course}"`);
   }
   if (d.online !== undefined) {
     const el = byName('online');
@@ -177,7 +189,16 @@ export async function fillForm(doc: Document, d: ReviewDraft): Promise<string[]>
 
   if (d.grade && !(await chooseOption(doc, 'grade', d.grade))) missed.push('grade');
 
-  for (const label of d.tags.slice(0, MAX_TAGS)) {
+  const selectedTags = d.tags.slice(0, MAX_TAGS);
+  if (d.syncTags || selectedTags.length > 0) {
+    const wantedNames = new Set(selectedTags.map((label) => TAGS[label]).filter(Boolean));
+    for (const name of Object.values(TAGS)) {
+      if (wantedNames.has(name)) continue;
+      const el = byName(name);
+      if (el) setChecked(el, false);
+    }
+  }
+  for (const label of selectedTags) {
     const name = TAGS[label];
     const el = name ? byName(name) : null;
     if (el) setChecked(el, true);

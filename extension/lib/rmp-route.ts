@@ -1,8 +1,8 @@
 import { send, type Reply } from './messaging';
 import { mountReviewPanel, REVIEW_HOST_ID, unmountReviewPanel } from './review-ui';
 import { isAddRatingForm, professorIdFromPath } from './rmp';
-import { mountTrackButton } from './track-ui';
-import type { Term, TrackedProfessor } from './types';
+import { mountTrackButton, unmountTrackButton, updateTrackButton } from './track-ui';
+import type { AppState, Term, TrackedProfessor } from './types';
 
 /** Professor pages refresh local state in the background, at most this often. */
 export const SYNC_EVERY_MS = 10 * 60_000;
@@ -66,6 +66,8 @@ export interface RmpRouterDeps {
   sync?: (maxAgeMs?: number) => Promise<Reply>;
   getFreshState?: () => Promise<Reply>;
   mountTrack?: (rmpId: number) => Promise<void>;
+  updateTrack?: (rmpId: number, state: AppState) => void;
+  unmountTrack?: () => void;
   mountReview?: (prof: TrackedProfessor, termLabel?: string) => Promise<void>;
   unmountReview?: () => void;
   checkAddRatingForm?: (doc: Document) => boolean;
@@ -79,6 +81,8 @@ export function createRmpRouter(deps: RmpRouterDeps = {}) {
   const sync = deps.sync ?? ((maxAgeMs?: number) => send({ type: 'sync', maxAgeMs }));
   const getFreshState = deps.getFreshState ?? freshState;
   const mountTrack = deps.mountTrack ?? mountTrackButton;
+  const updateTrack = deps.updateTrack ?? updateTrackButton;
+  const unmountTrack = deps.unmountTrack ?? (() => unmountTrackButton(doc));
   const mountReview = deps.mountReview ?? mountReviewPanel;
   const unmountReview = deps.unmountReview ?? unmountReviewPanel;
   const checkAddRatingForm = deps.checkAddRatingForm ?? isAddRatingForm;
@@ -88,6 +92,7 @@ export function createRmpRouter(deps: RmpRouterDeps = {}) {
   let busy = false;
   // Path already synced (professor page) or looked up (add-rating page), so each page asks once.
   let checkedPath: string | null = null;
+  let syncSeq = 0;
 
   return async function route() {
     if (busy) return;
@@ -99,19 +104,28 @@ export function createRmpRouter(deps: RmpRouterDeps = {}) {
       if (!isAddRating) unmountReview();
 
       if (id === null) {
-        doc.getElementById('profnudge-track')?.remove();
+        unmountTrack();
         checkedPath = null;
+        syncSeq += 1;
         return;
       }
       if (path.startsWith('/professor/')) {
         await mountTrack(id);
+        if (getPath() !== path) return;
         if (checkedPath !== path) {
           checkedPath = path;
-          void sync(SYNC_EVERY_MS).catch(() => {});
+          const seq = ++syncSeq;
+          void sync(SYNC_EVERY_MS)
+            .then((r) => {
+              if (seq !== syncSeq || getPath() !== path || !r.state) return;
+              updateTrack(id, r.state);
+            })
+            .catch(() => {});
         }
         return;
       }
-      doc.getElementById('profnudge-track')?.remove();
+      unmountTrack();
+      syncSeq += 1;
       const existingReview = doc.getElementById(REVIEW_HOST_ID);
       if (existingReview && existingReview.dataset.rmpId !== String(id)) {
         unmountReview();

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { send } from './messaging';
-import { mountTrackButton } from './track-ui';
-import type { AppState, Status } from './types';
+import { mountTrackButton, unmountTrackButton, updateTrackButton } from './track-ui';
+import { STATE_KEY, type AppState, type Status } from './types';
 
 vi.mock('./messaging', () => ({ send: vi.fn() }));
 const sendMock = vi.mocked(send);
@@ -34,8 +34,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  unmountTrackButton();
   sendMock.mockReset();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -242,5 +244,172 @@ describe('track button', () => {
       type: 'track',
       term: { key: 'fall-2026', label: 'Fall 2026', endDate: '2026-12-20' },
     }));
+  });
+
+  it('refreshes pills via updateTrackButton without disturbing an open dialog, and uses latest state on open', async () => {
+    await mount({ 'fall-2026': 'waiting' });
+    expect(statuses()).toEqual(['✓ Tracked for Fall 2026']);
+
+    // Open dialog, then apply a background state update (Tracked -> Reviewed).
+    wrapButton()!.click();
+    const backdrop = root().querySelector('.backdrop');
+    expect(backdrop).not.toBeNull();
+
+    const updatedState: AppState = {
+      ...stateWith({ 'fall-2026': 'done' }),
+      terms: [{ key: 'spring-2027', label: 'Spring 2027', endDate: '2027-05-22' }],
+    };
+    // Mismatched rmpId is ignored.
+    updateTrackButton(999, stateWith({}));
+    expect(statuses()).toEqual(['✓ Tracked for Fall 2026']);
+
+    updateTrackButton(7, updatedState);
+    expect(statuses()).toEqual(['✓ Reviewed for Fall 2026']);
+    // Open dialog was neither closed nor replaced.
+    expect(root().querySelector('.backdrop')).toBe(backdrop);
+
+    // Close and reopen dialog: it reads the latest state (including updated term endDate).
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(root().querySelector('.backdrop')).toBeNull();
+
+    // Untracking via background update restores the primary Track button.
+    updateTrackButton(7, { ...stateWith({}), terms: [{ key: 'fall-2026', label: 'Fall 2026', endDate: '2026-12-20' }] });
+    expect(statuses()).toEqual([]);
+    expect(wrapButton()!.textContent).toContain('remind me to review');
+
+    wrapButton()!.click();
+    expect(root().querySelector<HTMLInputElement>('#pn-track-end')!.value).toBe('2026-12-20');
+  });
+
+  it('updates pills on browser.storage.onChanged for STATE_KEY and cleans up listeners when replaced', async () => {
+    type StorageListener = (changes: Record<string, { newValue?: unknown }>, areaName?: string) => void;
+    const listeners = new Set<StorageListener>();
+    const addListener = vi.fn((fn: StorageListener) => listeners.add(fn));
+    const removeListener = vi.fn((fn: StorageListener) => listeners.delete(fn));
+    vi.stubGlobal('browser', { storage: { onChanged: { addListener, removeListener } } });
+
+    await mount({ 'fall-2026': 'waiting' });
+    expect(addListener).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(1);
+    expect(statuses()).toEqual(['✓ Tracked for Fall 2026']);
+
+    const fire = (changes: Record<string, { newValue?: unknown }>, areaName = 'local') => {
+      for (const fn of [...listeners]) fn(changes, areaName);
+    };
+
+    // Unrelated storage area or key is ignored.
+    fire({ [STATE_KEY]: { newValue: stateWith({}) } }, 'sync');
+    fire({ otherKey: { newValue: stateWith({}) } }, 'local');
+    expect(statuses()).toEqual(['✓ Tracked for Fall 2026']);
+
+    // Open dialog stays open while storage change updates pills (even when Local omits `email`).
+    wrapButton()!.click();
+    const backdrop = root().querySelector('.backdrop');
+    const { email: _omitted, ...localState } = stateWith({ 'fall-2026': 'done' });
+    fire({ [STATE_KEY]: { newValue: localState } }, 'local');
+    expect(statuses()).toEqual(['✓ Reviewed for Fall 2026']);
+    expect(root().querySelector('.backdrop')).toBe(backdrop);
+
+    // Replacing the host for another professor cleans up the previous listener.
+    sendMock.mockResolvedValueOnce({
+      ok: true,
+      state: {
+        email: 'student@example.edu',
+        pendingEmail: null,
+        terms: [],
+        school: null,
+        courses: {},
+        professors: [],
+      },
+    });
+    await mountTrackButton(8);
+    expect(removeListener).toHaveBeenCalledTimes(1);
+    expect(addListener).toHaveBeenCalledTimes(2);
+    expect(listeners.size).toBe(1);
+
+    // Unmounting removes the remaining listener.
+    unmountTrackButton();
+    expect(removeListener).toHaveBeenCalledTimes(2);
+    expect(listeners.size).toBe(0);
+  });
+
+  it('hardens code step resend and verifyCode against rejections and sets ARIA live regions on messages', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    sendMock.mockResolvedValueOnce({
+      ok: true,
+      state: { email: null, pendingEmail: null, terms: [], school: null, courses: {}, professors: [] },
+    });
+    await mountTrackButton(7);
+    wrapButton()!.click();
+
+    // Step 1 validation error exposes live region + role="alert".
+    const step1Form = root().querySelector('form')!;
+    const step1Msg = step1Form.querySelector('[aria-live="polite"]');
+    expect(step1Msg).not.toBeNull();
+    step1Form.dispatchEvent(new Event('submit', { cancelable: true }));
+    const emailErr = step1Form.querySelector('.err');
+    expect(emailErr?.getAttribute('role')).toBe('alert');
+    expect(emailErr?.textContent).toContain('Enter an email');
+
+    // Submit email to reach code step.
+    step1Form.querySelector<HTMLInputElement>('input[type="email"]')!.value = 'student@example.edu';
+    sendMock.mockResolvedValueOnce({
+      ok: true,
+      state: {
+        email: null,
+        pendingEmail: 'student@example.edu',
+        terms: [],
+        school: null,
+        courses: {},
+        professors: [{ rmpId: 7, name: 'Ada Lovelace', school: 'Test State', termKey: 'fall-2026', status: 'waiting', nudgesSent: 0, synced: false }],
+      },
+    });
+    step1Form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(root().querySelector('input[autocomplete="one-time-code"]')).not.toBeNull());
+
+    const step2Form = root().querySelector('form')!;
+    expect(step2Form.querySelector('[aria-live="polite"]')).not.toBeNull();
+    const codeInput = step2Form.querySelector<HTMLInputElement>('#pn-track-code')!;
+    const resendBtn = [...step2Form.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Send a new code')!;
+    const verifyBtn = step2Form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+    // Resend disables while pending and recovers when rejected.
+    let rejectResend!: (err: Error) => void;
+    sendMock.mockImplementationOnce(() => new Promise((_, reject) => { rejectResend = reject; }));
+    resendBtn.click();
+    expect(resendBtn.disabled).toBe(true);
+    rejectResend(new Error('network down'));
+    await vi.waitFor(() =>
+      expect(step2Form.querySelector('.err')?.textContent).toBe('Couldn’t send a new code right now. Try again.'),
+    );
+    expect(step2Form.querySelector('.err')?.getAttribute('role')).toBe('alert');
+    expect(resendBtn.disabled).toBe(false);
+
+    // Resend succeeds and announces status with role="status".
+    sendMock.mockResolvedValueOnce({ ok: true, state: stateWith({ 'fall-2026': 'waiting' }) });
+    resendBtn.click();
+    await vi.waitFor(() =>
+      expect(step2Form.querySelector('.ok')?.textContent).toBe('New code sent to student@example.edu.'),
+    );
+    expect(step2Form.querySelector('.ok')?.getAttribute('role')).toBe('status');
+    expect(resendBtn.disabled).toBe(false);
+
+    // verifyCode recovers cleanly when rejected and re-enables Sign in button.
+    codeInput.value = '123456';
+    let rejectVerify!: (err: Error) => void;
+    sendMock.mockImplementationOnce(() => new Promise((_, reject) => { rejectVerify = reject; }));
+    step2Form.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(verifyBtn.disabled).toBe(true);
+    rejectVerify(new Error('worker restarted'));
+    await vi.waitFor(() =>
+      expect(step2Form.querySelector('.err')?.textContent).toBe('Couldn’t verify right now. Try again.'),
+    );
+    expect(step2Form.querySelector('.err')?.getAttribute('role')).toBe('alert');
+    expect(verifyBtn.disabled).toBe(false);
+
+    // Retrying verifyCode succeeds and closes the dialog.
+    sendMock.mockResolvedValueOnce({ ok: true, state: stateWith({ 'fall-2026': 'waiting' }) });
+    step2Form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(root().querySelector('.backdrop')).toBeNull());
   });
 });

@@ -4,13 +4,17 @@ import { mountRmpForm } from './fixtures/rmp-form';
 import { send } from './messaging';
 import { mountReviewPanel, SUBMIT_DISMISS_MS, unmountReviewPanel } from './review-ui';
 import { SUBMITTED_MSG } from './rmp';
-import type { TrackedProfessor } from './types';
+import type { AppState, TrackedProfessor } from './types';
 
 vi.mock('./messaging', () => ({ send: vi.fn() }));
 const sendMock = vi.mocked(send);
 
 const prof: TrackedProfessor = {
   rmpId: 7, name: 'Ada Lovelace', school: 'Test State', termKey: 'fall-2026', status: 'waiting', nudgesSent: 0, synced: true,
+};
+const doneState: AppState = {
+  email: 'student@example.com', pendingEmail: null, school: null, terms: [], courses: {},
+  professors: [{ ...prof, status: 'done' }],
 };
 
 const host = () => document.getElementById('profnudge-review');
@@ -24,7 +28,7 @@ const fireSubmitSuccess = () =>
 const scrollIntoView = vi.fn();
 
 beforeEach(() => {
-  sendMock.mockResolvedValue({ ok: true } as never);
+  sendMock.mockResolvedValue({ ok: true, state: doneState });
   vi.stubGlobal('browser', { storage: { local: { get: vi.fn().mockResolvedValue({}) } } });
   Element.prototype.scrollIntoView = scrollIntoView;
 });
@@ -203,6 +207,44 @@ describe('review panel', () => {
 
     await vi.advanceTimersByTimeAsync(SUBMIT_DISMISS_MS);
     expect(host()).toBeNull();
+  });
+
+  it.each(['error', 'throw', 'rejected'])('keeps the RMP success separate from a markDone %s', async (failure) => {
+    mountRmpForm();
+    await mountReviewPanel(prof);
+    if (failure === 'throw') {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      sendMock.mockRejectedValueOnce(new Error('Worker unavailable'));
+    } else if (failure === 'error') {
+      sendMock.mockResolvedValueOnce({ ok: false, error: 'Save failed' });
+    } else {
+      root().querySelector<HTMLButtonElement>('[aria-label="Minimize"]')!.click();
+      sendMock.mockResolvedValueOnce({
+        ok: true, notice: { kind: 'rejected', message: 'Change rejected' },
+        state: { ...doneState, professors: [prof, { ...prof, termKey: 'spring-2026', status: 'done' }] },
+      });
+    }
+    vi.useFakeTimers();
+    rmpSubmitButton().click();
+    fireSubmitSuccess();
+    await vi.advanceTimersByTimeAsync(SUBMIT_DISMISS_MS);
+    const alert = panel()?.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('RMP received your review');
+    expect(alert?.textContent).toContain('Already reviewed');
+    expect(sendMock).toHaveBeenCalledOnce();
+    root().querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+    expect(host()).toBeNull();
+  });
+
+  it('confirms an offline markDone saved on this device', async () => {
+    mountRmpForm();
+    await mountReviewPanel(prof);
+    sendMock.mockResolvedValueOnce({ ok: true, state: doneState, notice: { kind: 'offline', message: 'Offline' } });
+    vi.useFakeTimers();
+    rmpSubmitButton().click();
+    fireSubmitSuccess();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(panel()?.querySelector('[role="status"]')?.textContent).toContain('on this device');
   });
 
   it('cleans up submit listeners and timers when unmounted early', async () => {

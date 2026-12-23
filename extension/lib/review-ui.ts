@@ -17,6 +17,7 @@ import { chips, h, mountShadow } from './ui';
 export const REVIEW_HOST_ID = 'profnudge-review';
 export const SUBMIT_DISMISS_MS = 2500;
 const SUBMITTED_TEXT = '✓ Thanks, marked as reviewed.';
+const REMINDER_WARNING = 'RMP received your review. ProfNudge couldn’t confirm the reminder update. If another reminder arrives, click “Already reviewed” in the email.';
 
 const CSS = `
 .panel { position: fixed; top: 80px; right: 16px; width: 380px; max-width: calc(100vw - 32px); max-height: calc(100vh - 100px);
@@ -184,12 +185,13 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
   const minimize = () => panel.replaceWith(fab);
   const restore = () => fab.replaceWith(panel);
 
-  const showSubmitted = () => {
-    if (fab.isConnected) {
-      fab.textContent = SUBMITTED_TEXT;
+  const showSubmitted = (confirmation?: string) => {
+    if (confirmation && fab.isConnected) {
+      fab.textContent = confirmation;
       fab.className = 'btn btn-tracked fab';
       fab.setAttribute('role', 'status');
     } else {
+      if (fab.isConnected) restore();
       panel.replaceChildren(
         h(
           'div',
@@ -197,10 +199,12 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
           titleBlock(),
           h('button', { type: 'button', class: 'x', title: 'Close', 'aria-label': 'Close', onclick: () => cleanup() }, '×'),
         ),
-        h('div', { class: 'ok', role: 'status' }, SUBMITTED_TEXT),
+        confirmation
+          ? h('div', { class: 'ok', role: 'status' }, confirmation)
+          : h('div', { class: 'err', role: 'alert' }, REMINDER_WARNING),
       );
     }
-    removeTimer = setTimeout(() => cleanup(), SUBMIT_DISMISS_MS);
+    if (confirmation) removeTimer = setTimeout(() => cleanup(), SUBMIT_DISMISS_MS);
   };
 
   const one = <T>(s: Set<T>) => [...s][0];
@@ -268,13 +272,19 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
       if (!(await waitForSubmitSuccess(document, undefined, waitAc.signal))) return;
       if (ac.signal.aborted || waitAc.signal.aborted || submitted) return;
       submitted = true;
+      let confirmation: string | undefined;
       try {
-        await send({ type: 'markDone', rmpId: prof.rmpId, termKey: prof.termKey });
+        const reply = await send({ type: 'markDone', rmpId: prof.rmpId, termKey: prof.termKey });
+        if (reply.ok && reply.state.professors.some((p) =>
+          p.rmpId === prof.rmpId && p.termKey === prof.termKey && p.status === 'done'
+        )) {
+          confirmation = reply.notice?.kind === 'offline' ? '✓ Marked as reviewed on this device.' : SUBMITTED_TEXT;
+        }
       } catch (err) {
         console.warn('[ProfNudge]', err);
       }
       if (ac.signal.aborted || !host.isConnected) return;
-      showSubmitted();
+      showSubmitted(confirmation);
     },
     { capture: true, signal: ac.signal },
   );

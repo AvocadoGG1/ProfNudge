@@ -39,6 +39,7 @@ const meetingTime = /\b\d{1,2}:\d{2}\s*(?:[AP]M)?\s*[-–—]\s*\d{1,2}:\d{2}\s*
 const metadataLabel = /^\s*(?:location|room|building|days(?:\s*\/\s*time)?|time)\b(\s*:)?/i;
 const instructorLabel = /\b(?:instructors?|professor|faculty|teacher)\b[^\S\t]*(?::|(?=\s|$))/i;
 const instructorHeading = /^(?:instructors?|professor|faculty|teacher)\s*:?$/i;
+const courseHeading = /^course(?: code)?\s*:?$/i;
 const scheduleHeading = /^(?:course(?: (?:code|name|title))?|class|section|room|building|location|days?(?:\s*\/\s*time)?|time|title)\s*:?$/i;
 const nameSuffixes = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v']);
 
@@ -172,16 +173,19 @@ function scheduleLines(text: string) {
   });
 
   const hasInstructors = lines.some(({ label, headings }) => label || headings.length);
-  let table: { separator: string; width: number; columns: number[] } | undefined;
+  let table: { separator: string; width: number; columns: number[]; courseColumn: number } | undefined;
   const rows = lines.flatMap(({ line, separator, fields, headings, metadata, label, labeledName }) => {
     if (headings.length) {
-      table = { separator, width: fields.length, columns: headings };
+      const courseColumn = fields.findIndex((field) => courseHeading.test(field.trim()));
+      table = { separator, width: fields.length, columns: headings, courseColumn };
       return [];
     }
-    const columns = !labeledName && table?.separator === separator && table.width === fields.length ? table.columns : [];
+    const header = !labeledName && table?.separator === separator && table.width === fields.length ? table : undefined;
+    const columns = header?.columns ?? [];
     if (metadata && (!columns.length || metadata[1])) return [];
     const names = instructorFields(line, fields, columns, label);
-    return [{ line, names, inTable: columns.length > 0 }];
+    const courseField = header && header.courseColumn >= 0 ? fields[header.courseColumn] : undefined;
+    return [{ line, names, inTable: columns.length > 0, courseField }];
   });
   return { hasInstructors, rows };
 }
@@ -295,9 +299,11 @@ export function matchSchedule(text: string, roster: RosterProf[]): ScheduleMatch
   const results = new Map<number | string, ScheduleMatch>();
   const { hasInstructors, rows } = scheduleLines(text);
   let previousCourse: string | undefined;
-  for (const { line, names, inTable } of rows) {
+  for (const { line, names, inTable, courseField } of rows) {
     const weakFields = hasInstructors ? names : [{ start: 0, end: line.length }];
     const courses = courseTokens(line);
+    // A labeled course cell takes precedence even when empty. Room numbers can look like codes.
+    const tableCourse = courseField === undefined ? undefined : courseTokens(courseField)[0]?.value;
     const tokens = nameTokens(line);
     markPlaceholders(tokens);
     for (const token of tokens) {
@@ -309,8 +315,10 @@ export function matchSchedule(text: string, roster: RosterProf[]): ScheduleMatch
       const snippetStart = tokens[start]!.start;
       const snippetEnd = tokens[end - 1]!.end;
       const matchedText = line.slice(snippetStart, snippetEnd);
-      const course = courses.findLast((item) => item.end <= snippetStart)?.value
-        ?? previousCourse ?? courses.find((item) => item.start >= snippetEnd)?.value;
+      const course = courseField !== undefined
+        ? tableCourse
+        : courses.findLast((item) => item.end <= snippetStart)?.value
+          ?? previousCourse ?? courses.find((item) => item.start >= snippetEnd)?.value;
 
       // A repeated unresolved candidate set gets one row, just like a repeated professor ID.
       const key = candidates.length === 1 ? candidates[0]!.rmpId : candidates.map((p) => p.rmpId).join(',');
@@ -324,7 +332,7 @@ export function matchSchedule(text: string, roster: RosterProf[]): ScheduleMatch
         }
       }
     }
-    previousCourse = courses.at(-1)?.value ?? previousCourse;
+    previousCourse = courseField !== undefined ? tableCourse : courses.at(-1)?.value ?? previousCourse;
   }
   return [...results.values()];
 }

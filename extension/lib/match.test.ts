@@ -118,6 +118,22 @@ describe('matchSchedule', () => {
     ]);
   });
 
+  it.each(['\t', '|'])('takes the course from the instructor’s own row when the Course column comes last (%j)', (separator) => {
+    const schedule = [
+      ['Instructor', 'Course'],
+      ['Ada Lovelace', 'CS101'],
+      ['Grace Hopper', 'MATH 202'],
+      ['John Chen', ''],
+    ].map((row) => row.join(separator)).join('\n');
+    const roster = [prof(1, 'Ada', 'Lovelace'), prof(2, 'Grace', 'Hopper'), prof(3, 'John', 'Chen')];
+    expect(matchSchedule(schedule, roster).map(({ course }) => course)).toEqual(['CS101', 'MATH202', undefined]);
+  });
+
+  it('ignores course-like room numbers between the course code and instructor columns', () => {
+    const schedule = 'Course Code | Room | Instructor\nCS-101 | ENG 120 | Ada Lovelace';
+    expect(matchSchedule(schedule, [prof(1, 'Ada', 'Lovelace')])[0]?.course).toBe('CS101');
+  });
+
   it('matches all-caps table names across accent differences and skips placeholder rows', () => {
     const jose = prof(1, 'José', 'Diaz');
     const mara = prof(2, 'Mara', 'Kim-Patel');

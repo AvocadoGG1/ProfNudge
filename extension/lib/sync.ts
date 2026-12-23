@@ -73,11 +73,14 @@ export function createStore({ api, storage }: Deps) {
 
   /** Local state. Never waits for the network or for a running sync. */
   async function state(): Promise<AppState> {
-    const { pendingEmail, professors, terms, school, courses, syncNotice, unsubscribed } = await load();
+    const s = await load();
     const user = await api.storedUser();
+    // A read can arrive after the session changes but before the queued writer saves the new list.
+    if (user && s.accountId !== user.id) adopt(s, user.id);
+    const { pendingEmail, professors, terms, school, courses, syncNotice, unsubscribed } = s;
     return {
       email: user?.email ?? null,
-      pendingEmail,
+      pendingEmail: user ? null : pendingEmail,
       professors,
       terms,
       school,
@@ -87,14 +90,18 @@ export function createStore({ api, storage }: Deps) {
     };
   }
 
+  function pruneCourses(s: Local) {
+    const kept = new Set(s.professors.map((p) => courseKey(p.rmpId, p.termKey)));
+    s.courses = Object.fromEntries(Object.entries(s.courses).filter(([k]) => kept.has(k)));
+  }
+
   /** Hand signed-out changes to this account, and stop showing another account's professors. */
   function adopt(s: Local, userId: string) {
     if (s.accountId && s.accountId !== userId) {
       const mine = s.outbox.flatMap((c) => (c.type === 'track' && c.userId === null ? [c.prof] : []));
       s.professors = s.professors.filter((p) => mine.some((m) => m.rmpId === p.rmpId && m.termKey === p.termKey));
       s.terms = s.terms.filter((t) => s.professors.some((p) => p.termKey === t.key));
-      const kept = new Set(s.professors.map((p) => courseKey(p.rmpId, p.termKey)));
-      s.courses = Object.fromEntries(Object.entries(s.courses).filter(([k]) => kept.has(k)));
+      pruneCourses(s);
       s.unsubscribed = false;
       s.syncNotice = undefined;
     }
@@ -175,6 +182,7 @@ export function createStore({ api, storage }: Deps) {
           professors: remote.professors,
           unsubscribed: remote.unsubscribed ?? false,
         });
+        pruneCourses(s);
       } catch (err) {
         console.warn('[ProfNudge] fetchRemote failed:', err);
         transientFailed = true;
@@ -337,16 +345,21 @@ export function createStore({ api, storage }: Deps) {
         await storage.save({ ...s, pendingEmail: msg.email });
         break;
 
-      case 'verifyCode':
+      case 'verifyCode': {
         if (!s.pendingEmail) throw new Error('Enter your email first.');
         try {
           await api.verifyCode(s.pendingEmail, msg.code);
         } catch (err) {
           throw new Error(friendlyErrorMessage(err));
         }
+        // Verification already persisted the session. Don't wait for a network sync to switch lists.
+        const verified = await api.storedUser();
+        if (verified) adopt(s, verified.id);
+        s.pendingEmail = null;
         s.syncNotice = undefined;
         notice = await sync(s);
         break;
+      }
 
       case 'cancelSignIn':
         await storage.save({ ...s, pendingEmail: null });

@@ -217,6 +217,16 @@ it("pasting a schedule keeps the server's date for a term this device has not se
   expect(r.state!.professors).toHaveLength(2);
 });
 
+it('forgets the old course after a removal on another device, but keeps other courses', async () => {
+  t.env.user = 'a';
+  await t.send({ type: 'trackMany', profs: [{ ...ada, course: 'CS101' }, { ...bob, course: 'CS102' }], term: fall });
+  t.env.db('a').profs.delete('1|fall-2026');
+  const synced = await t.send({ type: 'sync' });
+  expect(synced.state!.courses).toEqual({ '2|fall-2026': 'CS102' });
+  const pasted = await t.send({ type: 'trackMany', profs: [{ ...ada, course: 'CS201' }], term: fall });
+  expect(pasted.state!.courses).toEqual({ '1|fall-2026': 'CS201', '2|fall-2026': 'CS102' });
+});
+
 it('untracking while signed out deletes the server row on sign-in, and re-tracking starts over', async () => {
   t.seed('a', prof(ada, 'done'));
   await t.signIn('a');
@@ -345,6 +355,34 @@ describe('switching accounts', () => {
   beforeEach(async () => {
     await t.signIn('a');
     await t.send(track(ada));
+  });
+
+  it('filters local reads while the new session and the stored list belong to different accounts', async () => {
+    await t.send({ type: 'signOut' });
+    await t.send({ type: 'signIn', email: 'b@x.edu' });
+    t.env.user = 'b';
+    const read = await t.send({ type: 'getState' });
+    expect(read.state).toMatchObject({ email: 'b@x.edu', pendingEmail: null, professors: [], terms: [] });
+    expect(t.local().accountId).toBe('a'); // A read must not race the writer.
+  });
+
+  it('isolates the new session before the first session check, even if that check fails', async () => {
+    await t.send({ type: 'signOut' });
+    await t.send({ type: 'trackMany', profs: [{ ...bob, course: 'CS102' }], term: fall });
+    let duringSync: Awaited<ReturnType<typeof t.store.state>> | undefined;
+    t.api.currentUser.mockImplementationOnce(async () => {
+      duringSync = await t.store.state();
+      throw new Error('Failed to fetch');
+    });
+    const result = await t.signIn('b');
+    for (const state of [duringSync, result.state]) {
+      expect(state).toMatchObject({ email: 'b@x.edu', pendingEmail: null, professors: [{ rmpId: 2 }] });
+    }
+    expect(t.local().accountId).toBe('b');
+    expect(t.local().outbox).toMatchObject([{ type: 'track', userId: 'b' }]);
+    await t.send({ type: 'signOut' });
+    await t.signIn('a');
+    expect(t.status('a', bob)).toBeUndefined();
   });
 
   it('keeps signed-out removals with the last account when another has a matching offline track', async () => {

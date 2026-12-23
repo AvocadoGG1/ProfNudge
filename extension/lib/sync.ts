@@ -210,9 +210,11 @@ export function createStore({ api, storage }: Deps) {
     /** Account a change belongs to. Signed out, that's the account that has the professor or term, if any. */
     const ownerOf = (termKey: string, rmpId?: number): string | null => {
       if (user) return user.id;
-      const tracked = s.outbox.findLast((c) =>
-        c.type === 'track' && c.prof.termKey === termKey && (rmpId === undefined || c.prof.rmpId === rmpId));
-      return tracked ? tracked.userId : s.accountId ?? null;
+      // Other accounts can have offline tracks for the same professor and term in this queue.
+      const trackedWhileSignedOut = s.outbox.some((c) =>
+        c.type === 'track' && c.userId === null && c.prof.termKey === termKey &&
+        (rmpId === undefined || c.prof.rmpId === rmpId));
+      return trackedWhileSignedOut ? null : s.accountId ?? null;
     };
     const track = (prof: { rmpId: number; name: string; school: string }, term: Term) => {
       if (s.professors.some((p) => p.rmpId === prof.rmpId && p.termKey === term.key)) return;

@@ -347,6 +347,37 @@ describe('switching accounts', () => {
     await t.send(track(ada));
   });
 
+  it('keeps signed-out removals with the last account when another has a matching offline track', async () => {
+    await t.offline(track(bob));
+    await t.send({ type: 'signOut' });
+    t.seed('b', prof(bob));
+    await t.signIn('b');
+    await t.send({ type: 'signOut' });
+    await t.send(untrack(bob));
+
+    await t.signIn('b');
+    expect(t.status('b', bob)).toBeUndefined();
+    await t.send({ type: 'signOut' });
+    await t.signIn('a');
+    expect(t.status('a', bob)).toBe('waiting');
+  });
+
+  it('ignores other accounts’ queued tracks when assigning signed-out date and review edits', async () => {
+    await t.offline(track(bob));
+    await t.send({ type: 'signOut' });
+    t.seed('b', prof(bob));
+    await t.signIn('b');
+    await t.send({ type: 'signOut' });
+    await t.send(setEnd('2026-12-19'));
+    await t.send(done(bob));
+
+    await t.signIn('b');
+    expect([t.end('b'), t.status('b', bob)]).toEqual(['2026-12-19', 'done']);
+    await t.send({ type: 'signOut' });
+    await t.signIn('a');
+    expect([t.end('a'), t.status('a', bob)]).toEqual([fall.endDate, 'waiting']);
+  });
+
   it("holds one account's offline changes until it signs back in", async () => {
     t.seed('b', prof(ada), { ...fall, endDate: '2026-12-10' });
     await t.offline(setEnd('2026-12-18'), track(bob, '2026-12-18'), done(ada));

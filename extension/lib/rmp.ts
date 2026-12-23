@@ -78,7 +78,7 @@ export interface ReviewDraft {
   grade?: string;
   tags: string[]; // display labels from TAGS
   syncTags?: boolean;
-  comment: string;
+  comment?: string; // Omit to preserve the student's text on RMP. An empty string clears it.
 }
 
 export function isAddRatingForm(doc: Document): boolean {
@@ -205,9 +205,11 @@ export async function fillForm(doc: Document, d: ReviewDraft): Promise<string[]>
     else missed.push(`tag "${label}"`);
   }
 
-  const ta = doc.querySelector<HTMLTextAreaElement>('textarea[name="comment"]');
-  if (ta) setNativeValue(ta, d.comment);
-  else missed.push('comment');
+  if (d.comment !== undefined) {
+    const ta = doc.querySelector<HTMLTextAreaElement>('textarea[name="comment"]');
+    if (ta) setNativeValue(ta, d.comment);
+    else missed.push('comment');
+  }
 
   return missed;
 }

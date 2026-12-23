@@ -56,6 +56,58 @@ describe('review panel', () => {
     expect(submits.count).toBe(0);
   });
 
+  it('preserves comments and online status entered on RMP when filling only a rating', async () => {
+    const { form } = mountRmpForm();
+    const comment = form.querySelector('textarea')!;
+    const online = form.querySelector<HTMLInputElement>('[name="online"]')!;
+    comment.value = 'My review on RMP';
+    online.click();
+    await mountReviewPanel(prof);
+    button('4').click();
+    button('Fill the RMP form').click();
+
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    expect(form.querySelector<HTMLInputElement>('[name="rating"]')!.value).toBe('4');
+    expect(comment.value).toBe('My review on RMP');
+    expect(online.checked).toBe(true);
+  });
+
+  it('fills a composed comment and online status and allows explicit clearing on re-fill', async () => {
+    const { form } = mountRmpForm();
+    const comment = form.querySelector('textarea')!;
+    const online = form.querySelector<HTMLInputElement>('[name="online"]')!;
+    await mountReviewPanel(prof);
+    const prompt = root().querySelector<HTMLInputElement>('.prompt input')!;
+    const checkbox = root().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    prompt.value = 'well organized';
+    prompt.dispatchEvent(new Event('input'));
+    checkbox.click();
+    button('Fill the RMP form').click();
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    expect(comment.value).toBe('Overall, well organized.');
+    expect(online.checked).toBe(true);
+
+    fab()!.click();
+    const draft = root().querySelector<HTMLTextAreaElement>('#pn-comment')!;
+    draft.value = '';
+    draft.dispatchEvent(new Event('input'));
+    checkbox.click();
+    button('Fill the RMP form').click();
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    expect(comment.value).toBe('');
+    expect(online.checked).toBe(false);
+
+    // RMP edits made after a fill also survive the next rating-only fill.
+    comment.value = 'Edited on RMP';
+    online.click();
+    fab()!.click();
+    button('5').click();
+    button('Fill the RMP form').click();
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    expect(comment.value).toBe('Edited on RMP');
+    expect(online.checked).toBe(true);
+  });
+
   it('stays open and shows which fields to set by hand', async () => {
     const { submits } = mountRmpForm();
     document.querySelector('[name="rating"]')!.remove();
@@ -83,6 +135,7 @@ describe('review panel', () => {
   it('shows an error and re-enables the button if filling throws, then can succeed', async () => {
     mountRmpForm();
     await mountReviewPanel(prof);
+    button('4').click();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const query = vi.spyOn(document, 'querySelector').mockImplementation(() => {
       throw new Error('boom');

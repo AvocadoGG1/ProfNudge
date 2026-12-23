@@ -91,23 +91,28 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
   const tags = new Set<string>();
   const answers: Record<string, string> = {};
   let commentEdited = false;
+  let commentTouched = false;
+  let onlineTouched = false;
   let tagsTouched = false;
 
   const courseInput = h('input', { id: 'pn-course', type: 'text', list: 'pn-courses', placeholder: courses[0] ?? 'e.g. COMP 110' });
   courseInput.value = local?.courses?.[courseKey(prof.rmpId, prof.termKey)] ?? '';
   const courseList = h('datalist', { id: 'pn-courses' }, ...courses.map((c) => h('option', { value: c })));
   const online = h('input', { type: 'checkbox' });
+  online.addEventListener('change', () => { onlineTouched = true; });
   const grade = h('select', { id: 'pn-grade' }, h('option', { value: '' }, '—'), ...GRADES.map((g) => h('option', { value: g }, g)));
 
   const comment = h('textarea', { id: 'pn-comment', rows: '5', maxlength: String(MAX_COMMENT) });
   const counter = h('div', { class: 'muted counter' });
   const updateCounter = () => (counter.textContent = `${comment.value.length}/${MAX_COMMENT}`);
   comment.addEventListener('input', () => {
+    commentTouched = true;
     commentEdited = comment.value !== '';
     updateCounter();
   });
   const recompose = () => {
     if (commentEdited) return;
+    commentTouched = true;
     comment.value = composeReview(answers).slice(0, MAX_COMMENT);
     updateCounter();
   };
@@ -203,7 +208,7 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
   fillBtn.addEventListener('click', async () => {
     const draft: ReviewDraft = {
       course: courseInput.value.trim() || undefined,
-      online: online.checked,
+      online: onlineTouched ? online.checked : undefined,
       quality: quality.size ? Number(one(quality)) : undefined,
       difficulty: difficulty.size ? Number(one(difficulty)) : undefined,
       wouldTakeAgain: one(again),
@@ -213,7 +218,7 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
       grade: grade.value || undefined,
       tags: [...tags],
       syncTags: tagsTouched || tags.size > 0,
-      comment: comment.value,
+      comment: commentTouched ? comment.value : undefined,
     };
     fillBtn.disabled = true;
     status.replaceChildren();
@@ -221,6 +226,9 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
     let problem = '';
     try {
       const missed = await fillForm(document, draft);
+      // A later fill should preserve edits made directly on RMP since this one.
+      if (draft.comment === comment.value && !missed.includes('comment')) commentTouched = false;
+      if (draft.online === online.checked && !missed.includes('online course')) onlineTouched = false;
       if (missed.length) {
         problem = `Some fields couldn't be filled. Please set these by hand: ${missed.join(', ')}. Then click Submit Rating on the page.`;
       }

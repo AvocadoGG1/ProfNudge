@@ -208,7 +208,9 @@ export function mountPopup(app: HTMLElement) {
         const current = r.state?.terms.find((x) => x.key === t.key)?.endDate ?? (r.ok ? value : view.savedEndDate);
         if (current === value || view.committedEndDate !== value) return;
         view.committedEndDate = current;
-        if (document.activeElement !== end) end.value = current;
+        // Leaving a rejected value here would resubmit it on blur or pagehide.
+        // Preserve any newer draft typed while the save was in flight.
+        if (end.value === value) end.value = current;
       });
     }
 
@@ -227,9 +229,10 @@ export function mountPopup(app: HTMLElement) {
     });
 
     end.addEventListener('blur', () => {
-      const unchanged = end.value === view.committedEndDate;
       commit();
-      if (unchanged && view.staleEndDate) {
+      // A valid new commit clears staleEndDate. Unchanged and invalid edits
+      // should both fall back to the latest synced date.
+      if (view.staleEndDate) {
         view.staleEndDate = false;
         view.committedEndDate = view.savedEndDate;
         end.value = view.savedEndDate;

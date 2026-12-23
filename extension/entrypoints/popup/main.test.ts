@@ -184,6 +184,18 @@ describe('popup term end date', () => {
     expect(hint.hidden).toBe(false);
   });
 
+  it('reverts an invalid edit to the latest synced date on blur', async () => {
+    const popup = await startPopup(makeState());
+    const end = container.querySelector<HTMLInputElement>('input[type="date"]')!;
+    end.focus();
+    end.value = '0002-12-15';
+    popup.render(makeState({ terms: [{ ...FALL, endDate: '2026-12-21' }] }), true);
+    expect(end.value).toBe('0002-12-15');
+    end.blur();
+    expect(end.value).toBe('2026-12-21');
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
   it('keeps a focused term date input intact across non-background renders and reorders on blur', async () => {
     const popup = await startPopup(makeState({ terms: [SPRING, FALL], professors: [ALAN, ADA] }));
     const fallInput = container.querySelector<HTMLInputElement>('input[data-term-key="fall-2026"]')!;
@@ -328,7 +340,7 @@ describe('popup sync notices', () => {
     popup.dispose();
   });
 
-  it('puts back the server date when a focused edit is rejected, and dismisses the notice', async () => {
+  it('restores a rejected date without resubmitting on hide or blur, and dismisses the notice', async () => {
     await startPopup(makeState());
     const end = container.querySelector<HTMLInputElement>('input[type="date"]')!;
     end.focus();
@@ -337,14 +349,31 @@ describe('popup sync notices', () => {
     end.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
     await vi.waitFor(() => expect(container.querySelector('.banner')?.textContent).toContain(REJECTED.message));
 
-    // Leaving the field must not silently keep the rejected date on screen.
     sendMock.mockResolvedValue({ ok: true, state: makeState() });
-    end.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(document.activeElement).toBe(end);
+    window.dispatchEvent(new Event('pagehide'));
+    end.blur();
+    expect(sendMock).toHaveBeenCalledTimes(1);
     expect(end.value).toBe(FALL.endDate);
 
     container.querySelector<HTMLButtonElement>('.banner button')!.click();
     await vi.waitFor(() => expect(container.querySelector('.banner')).toBeNull());
     expect(sendMock).toHaveBeenLastCalledWith({ type: 'clearNotice' });
+  });
+
+  it('keeps a newer date draft when the previous save fails', async () => {
+    await startPopup(makeState());
+    const end = container.querySelector<HTMLInputElement>('input[type="date"]')!;
+    end.focus();
+    end.value = '2026-12-20';
+    sendMock.mockResolvedValueOnce({ ok: false, error: 'Save failed' });
+    end.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    end.value = '2026-12-21';
+    await vi.waitFor(() => expect(container.querySelector('.err')?.textContent).toBe('Save failed'));
+    expect(end.value).toBe('2026-12-21');
+    sendMock.mockResolvedValueOnce({ ok: true, state: makeState({ terms: [{ ...FALL, endDate: end.value }] }) });
+    end.blur();
+    expect(sendMock).toHaveBeenLastCalledWith({ type: 'setTermEnd', termKey: FALL.key, endDate: '2026-12-21' });
   });
 });
 

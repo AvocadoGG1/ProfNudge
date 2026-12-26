@@ -72,16 +72,19 @@ export function isTransientError(err: unknown): boolean {
   return /^(PGRST0\d{2}|08[0-9A-Z]{3}|40[0-9A-Z]{3}|53[0-9A-Z]{3}|57[0-9A-Z]{3}|58[0-9A-Z]{3})$/i.test(code);
 }
 
+const isClientError = (status?: number) => status !== undefined && status >= 400 && status < 500;
+
 /**
  * True when the server permanently rejected a change (invalid data, constraint violation, RLS/permission
  * denial, or 4xx PostgREST client error — excluding auth expiry, timeouts, rate limits, and network errors).
+ * A 4xx status alone isn't enough: a web filter or proxy can answer with its own page. Real rejections
+ * always carry a Postgres SQLSTATE or PostgREST code.
  */
 export function isPermanentRejection(err: unknown): boolean {
   if (isTransientError(err)) return false;
   const { code, status } = readError(err);
   if (/^(22[0-9A-Z]{3}|23[0-9A-Z]{3}|42501|PGRST[12]\d{2})$/i.test(code)) return true;
-  if (status !== undefined && status >= 400 && status < 500) return true;
-  return false;
+  return isClientError(status) && /^([0-9][0-9A-Z]{4}|P0[0-9A-Z]{3})$/.test(code);
 }
 
 export type ChangeKind = 'term' | 'track' | 'untrack' | 'done';
@@ -136,7 +139,8 @@ export function friendlyRejectionMessage(err: unknown, kind?: ChangeKind): strin
 /** Translate any thrown error into a user-safe message (never leaking raw fetch or DB errors). */
 export function friendlyErrorMessage(err: unknown, fallback = 'Something went wrong. Please try again.'): string {
   if (isNetworkError(err)) return NETWORK_ERROR_MESSAGE;
-  if (isPermanentRejection(err)) return friendlyRejectionMessage(err);
-  const { message } = readError(err);
+  const { message, status } = readError(err);
+  // Any other 4xx may hold a web filter's HTML page, so don't show its text.
+  if (isPermanentRejection(err) || (isClientError(status) && !isTransientError(err))) return friendlyRejectionMessage(err);
   return message || fallback;
 }

@@ -552,8 +552,8 @@ describe('permanent rejections (issue #2)', () => {
       'Your account doesn’t have permission to save that change. Try signing out and back in.',
     ],
     [
-      'PostgREST 422 client error',
-      new ApiError('Unprocessable Entity', { status: 422 }),
+      'PostgREST 400 client error',
+      new ApiError('Bad Request', { code: 'PGRST102', status: 400 }),
       'Couldn’t save that professor — the server rejected it.',
     ],
   ])('drops permanently rejected professor (%s) and still syncs later changes', async (_, rejection, expectedMessage) => {
@@ -573,6 +573,7 @@ describe('permanent rejections (issue #2)', () => {
   it.each([
     ['401 Unauthorized', new ApiError('JWT expired', { code: 'PGRST301', status: 401 })],
     ['429 rate limit', new ApiError('Too Many Requests', { status: 429 })],
+    ['403 without a server error code', new ApiError('<html>Blocked</html>', { status: 403 })],
     ['503 server error', new ApiError('Service Unavailable', { status: 503 })],
     ['TypeError Failed to fetch', new TypeError('Failed to fetch')],
     ['AbortError timeout', Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })],
@@ -666,7 +667,11 @@ describe('error classification helpers', () => {
     expect(isPermanentRejection({ code: '22001' })).toBe(true);
     expect(isPermanentRejection({ code: '42501', status: 403 })).toBe(true);
     expect(isPermanentRejection({ code: 'PGRST204', status: 400 })).toBe(true);
-    expect(isPermanentRejection({ status: 400 })).toBe(true);
+    expect(isPermanentRejection({ code: '42703', status: 400 })).toBe(true);
+
+    // Not recognizably from our server, e.g. a web filter's own page.
+    expect(isPermanentRejection({ status: 400 })).toBe(false);
+    expect(isPermanentRejection({ code: 'POLICY_DENIED', status: 403 })).toBe(false);
 
     expect(isPermanentRejection({ code: 'PGRST301', status: 401 })).toBe(false);
     expect(isPermanentRejection({ status: 401 })).toBe(false);

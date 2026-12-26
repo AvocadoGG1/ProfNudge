@@ -11,6 +11,7 @@ Everything since 0.2.3 (the last Chrome Web Store release).
 
 ### Fixed
 
+- A change is kept and retried when a school web filter or proxy blocks the save, instead of being dropped as if the server had refused it.
 - Filling part of the review form no longer clears a comment, or the Online course box, already set on Rate My Professors (#22).
 - Course codes match with or without a space (COMP110 and COMP 110), and deselected tags are cleared from the form (#15).
 - The review panel says "marked as reviewed" only when the reminder was actually updated (#26).

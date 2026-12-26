@@ -6,9 +6,9 @@ Copy these into the Chrome Web Store Developer Dashboard. Upload `extension/.out
 
 **Name:** ProfNudge
 
-**Summary** (132 characters max):
+**Summary** (132 characters max, taken from `description` in `extension/wxt.config.ts`):
 
-> Finish the class, leave the review. Reminds you to rate your professors on Rate My Professors when the term ends.
+> Reminds you to review your professors when the term ends. Works with Rate My Professors. Not affiliated with Rate My Professors.
 
 **Category:** Education
 
@@ -32,7 +32,7 @@ Copy these into the Chrome Web Store Developer Dashboard. Upload `extension/.out
 > PRIVATE BY DESIGN
 > • Your review text, scores, tags and grade never leave your browser. ProfNudge only fills in the form on the page.
 > • Your pasted schedule and course codes stay in your browser.
-> • The server only knows your email, which professors you track, and your term end dates.
+> • The server only knows your email, which professors you track and whether each is reviewed or skipped, your term end dates, and whether reminders are paused.
 > • Delete your account and all data from the popup at any time.
 >
 > OPEN SOURCE

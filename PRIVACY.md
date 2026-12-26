@@ -1,6 +1,6 @@
 # ProfNudge privacy policy
 
-_Last updated: November 2026_
+_Last updated: December 2026_
 
 ProfNudge sends you reminders to review professors you chose to track. This page lists everything it collects.
 
@@ -24,4 +24,4 @@ Only the ProfNudge maintainer's Supabase database (data storage) and Resend (ema
 
 ## Deleting your data
 
-Click **Delete my account** in the extension popup, or open an issue at https://github.com/AvocadoGG1/ProfNudge/issues and the maintainer will delete it. Unsubscribing from emails stops all reminders immediately.
+Click **Delete my account** in the extension popup, or open an issue at https://github.com/AvocadoGG1/ProfNudge/issues and the maintainer will delete it. Unsubscribing from emails stops all reminders immediately. You can turn them back on in the popup.

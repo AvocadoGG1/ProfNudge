@@ -55,9 +55,18 @@ const extensionStorage: SupportedStorage = {
 /** Supabase's default key, spelled out so storedUser() can read the session. Changing it signs everyone out. */
 const SESSION_KEY = `sb-${new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split('.')[0]}-auth-token`;
 
-export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY, {
+async function supabaseFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   // State changes run one at a time, so a stalled request must not hold up the rest.
-  global: { fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(15_000) }) },
+  const res = await fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(15_000) });
+  // @supabase/postgrest-js turns an empty 404 into 204 No Content (success), which would drop a blocked save.
+  if (res.status === 404 && init?.method !== 'HEAD' && !(await res.clone().text())) {
+    return new Response('Not Found', { status: 404, statusText: res.statusText || 'Not Found' });
+  }
+  return res;
+}
+
+export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY, {
+  global: { fetch: supabaseFetch },
   auth: {
     storageKey: SESSION_KEY,
     storage: extensionStorage,

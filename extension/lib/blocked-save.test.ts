@@ -77,6 +77,7 @@ describe('saves answered by a web filter or proxy instead of the server', () => 
     ['403 HTML page', page(403)],
     ['400 HTML page', page(400)],
     ['404 HTML page', page(404)],
+    ['404 with no body', () => new Response(null, { status: 404 })],
     ['403 with no body', page(403, '')],
     ['200 HTML page', page(200)],
     ['403 JSON that is not Supabase’s', json(403, { error: 'blocked', code: 'POLICY_DENIED', message: 'Blocked by policy' })],
@@ -142,5 +143,11 @@ describe('saves answered by a web filter or proxy instead of the server', () => 
   it('never shows the filter’s page when deleting the account is blocked', async () => {
     intercept = page(403);
     await expect(store.handle({ type: 'deleteAccount' })).rejects.toThrow(/^[^<]+$/);
+  });
+
+  it('does not treat an empty 404 as a successful account deletion', async () => {
+    intercept = () => new Response(null, { status: 404 });
+    await expect(store.handle({ type: 'deleteAccount' })).rejects.toThrow();
+    expect(disk[SESSION_KEY]).toBeDefined();
   });
 });

@@ -31,6 +31,31 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const alex: RosterProf = { rmpId: 10, firstName: 'Alex', lastName: 'Smith', department: 'Mathematics', numRatings: 14 };
+const jordan: RosterProf = { rmpId: 11, firstName: 'Jordan', lastName: 'Smith', department: 'Physics', numRatings: 8 };
+
+function openAndFind(
+  act: (msg: Msg) => Promise<Reply>,
+  schedule: string,
+  loadedRoster: RosterProf[],
+  state = makeState(),
+) {
+  const paste = createPastePanel(act);
+  document.body.replaceChildren(paste.element);
+  paste.update(state);
+
+  paste.element.querySelector<HTMLButtonElement>('button[aria-controls="paste-panel"]')!.click();
+  const panel = paste.element.querySelector<HTMLElement>('#paste-panel')!;
+  const textarea = paste.element.querySelector<HTMLTextAreaElement>('#paste-schedule')!;
+  textarea.value = schedule;
+  textarea.dispatchEvent(new Event('input'));
+
+  sendMock.mockResolvedValueOnce({ ok: true, state, data: loadedRoster });
+  const button = (text: string) => [...paste.element.querySelectorAll('button')].find((b) => b.textContent === text);
+  button('Find professors')!.click();
+  return { paste, panel, textarea, button };
+}
+
 describe('paste panel', () => {
   it('closes and resets cleanly after local save even when syncing fails offline', async () => {
     const act = vi.fn(async (_msg: Msg): Promise<Reply> => ({
@@ -41,28 +66,11 @@ describe('paste panel', () => {
       notice: { kind: 'offline', message: 'Saved locally — will sync when you’re back online.' },
     }));
 
-    const paste = createPastePanel(act);
-    document.body.replaceChildren(paste.element);
-    paste.update(makeState());
-
-    const toggle = paste.element.querySelector<HTMLButtonElement>('button[aria-controls="paste-panel"]')!;
-    toggle.click();
-    const panel = paste.element.querySelector<HTMLElement>('#paste-panel')!;
+    const { paste, panel, textarea, button } = openAndFind(act, 'CS 101 - Ada Lovelace', roster);
     expect(panel.hidden).toBe(false);
 
-    const textarea = paste.element.querySelector<HTMLTextAreaElement>('#paste-schedule')!;
-    textarea.value = 'CS 101 - Ada Lovelace';
-    textarea.dispatchEvent(new Event('input'));
-
-    sendMock.mockResolvedValueOnce({ ok: true, state: makeState(), data: roster });
-    const findBtn = [...paste.element.querySelectorAll('button')].find((b) => b.textContent === 'Find professors')!;
-    findBtn.click();
-
-    await vi.waitFor(() =>
-      expect([...paste.element.querySelectorAll('button')].find((b) => b.textContent === 'Track 1 professor')).toBeDefined(),
-    );
-    const trackBtn = [...paste.element.querySelectorAll('button')].find((b) => b.textContent === 'Track 1 professor')!;
-    trackBtn.click();
+    await vi.waitFor(() => expect(button('Track 1 professor')).toBeDefined());
+    button('Track 1 professor')!.click();
 
     await vi.waitFor(() => expect(panel.hidden).toBe(true));
     expect(act).toHaveBeenCalledWith(expect.objectContaining({ type: 'trackMany' }));
@@ -76,47 +84,20 @@ describe('paste panel', () => {
       error: 'Storage quota exceeded',
     }));
 
-    const paste = createPastePanel(act);
-    document.body.replaceChildren(paste.element);
-    paste.update(makeState());
+    const { paste, panel, button } = openAndFind(act, 'CS 101 - Ada Lovelace', roster);
 
-    paste.element.querySelector<HTMLButtonElement>('button[aria-controls="paste-panel"]')!.click();
-    const textarea = paste.element.querySelector<HTMLTextAreaElement>('#paste-schedule')!;
-    textarea.value = 'CS 101 - Ada Lovelace';
-    textarea.dispatchEvent(new Event('input'));
-
-    sendMock.mockResolvedValueOnce({ ok: true, state: makeState(), data: roster });
-    [...paste.element.querySelectorAll('button')].find((b) => b.textContent === 'Find professors')!.click();
-
-    await vi.waitFor(() =>
-      expect([...paste.element.querySelectorAll('button')].find((b) => b.textContent === 'Track 1 professor')).toBeDefined(),
-    );
-    [...paste.element.querySelectorAll('button')].find((b) => b.textContent === 'Track 1 professor')!.click();
+    await vi.waitFor(() => expect(button('Track 1 professor')).toBeDefined());
+    button('Track 1 professor')!.click();
 
     await vi.waitFor(() =>
       expect(paste.element.querySelector<HTMLElement>('.paste-error')!.textContent).toBe('Storage quota exceeded'),
     );
-    expect(paste.element.querySelector<HTMLElement>('#paste-panel')!.hidden).toBe(false);
+    expect(panel.hidden).toBe(false);
   });
 
   it('allows selecting a candidate and then skipping an ambiguous match via "None of these"', async () => {
-    const ambiguousRoster: RosterProf[] = [
-      { rmpId: 10, firstName: 'Alex', lastName: 'Smith', department: 'Mathematics', numRatings: 14 },
-      { rmpId: 11, firstName: 'Jordan', lastName: 'Smith', department: 'Physics', numRatings: 8 },
-    ];
     const act = vi.fn(async (): Promise<Reply> => ({ ok: true, state: makeState() }));
-
-    const paste = createPastePanel(act);
-    document.body.replaceChildren(paste.element);
-    paste.update(makeState());
-
-    paste.element.querySelector<HTMLButtonElement>('button[aria-controls="paste-panel"]')!.click();
-    const textarea = paste.element.querySelector<HTMLTextAreaElement>('#paste-schedule')!;
-    textarea.value = 'MATH 101 - Smith';
-    textarea.dispatchEvent(new Event('input'));
-
-    sendMock.mockResolvedValueOnce({ ok: true, state: makeState(), data: ambiguousRoster });
-    [...paste.element.querySelectorAll('button')].find((b) => b.textContent === 'Find professors')!.click();
+    const { paste } = openAndFind(act, 'MATH 101 - Smith', [alex, jordan]);
 
     await vi.waitFor(() =>
       expect(paste.element.querySelectorAll('fieldset input[type="radio"]')).toHaveLength(3),
@@ -147,27 +128,13 @@ describe('paste panel', () => {
   });
 
   it('disables "None of these" while busy and preserves alreadyTracked behavior for ambiguous rows', async () => {
-    const ambiguousRoster: RosterProf[] = [
-      { rmpId: 10, firstName: 'Alex', lastName: 'Smith', department: 'Mathematics', numRatings: 14 },
-      { rmpId: 11, firstName: 'Jordan', lastName: 'Smith', department: 'Physics', numRatings: 8 },
-    ];
     let resolveTrack!: (reply: Reply) => void;
     const act = vi.fn(() => new Promise<Reply>((resolve) => { resolveTrack = resolve; }));
 
     const state = makeState([
       { rmpId: 10, name: 'Alex Smith', school: school.name, termKey: 'fall-2026', status: 'waiting', nudgesSent: 0, synced: true },
     ]);
-    const paste = createPastePanel(act);
-    document.body.replaceChildren(paste.element);
-    paste.update(state);
-
-    paste.element.querySelector<HTMLButtonElement>('button[aria-controls="paste-panel"]')!.click();
-    const textarea = paste.element.querySelector<HTMLTextAreaElement>('#paste-schedule')!;
-    textarea.value = 'MATH 101 - Smith';
-    textarea.dispatchEvent(new Event('input'));
-
-    sendMock.mockResolvedValueOnce({ ok: true, state, data: ambiguousRoster });
-    [...paste.element.querySelectorAll('button')].find((b) => b.textContent === 'Find professors')!.click();
+    const { paste, panel, button } = openAndFind(act, 'MATH 101 - Smith', [alex, jordan], state);
 
     await vi.waitFor(() =>
       expect(paste.element.querySelectorAll('fieldset input[type="radio"]')).toHaveLength(3),
@@ -181,14 +148,13 @@ describe('paste panel', () => {
     expect(radios[2]!.disabled).toBe(false);
 
     radios[1]!.click();
-    const trackBtn = [...paste.element.querySelectorAll('button')].find((b) => b.textContent === 'Track 1 professor')!;
-    trackBtn.click();
+    button('Track 1 professor')!.click();
 
     const busyRadios = [...paste.element.querySelectorAll<HTMLInputElement>('fieldset input[type="radio"]')];
     expect(busyRadios[2]!.disabled).toBe(true);
 
     resolveTrack({ ok: true, state });
-    await vi.waitFor(() => expect(paste.element.querySelector<HTMLElement>('#paste-panel')!.hidden).toBe(true));
+    await vi.waitFor(() => expect(panel.hidden).toBe(true));
     expect(act).toHaveBeenCalledWith(expect.objectContaining({
       type: 'trackMany',
       profs: [expect.objectContaining({ rmpId: 11, name: 'Jordan Smith' })],
@@ -196,21 +162,8 @@ describe('paste panel', () => {
   });
 
   it('converts the remaining candidate of a 2-candidate ambiguous match to an uncheckable checkbox when the other is added via "Add someone else"', async () => {
-    const alex: RosterProf = { rmpId: 10, firstName: 'Alex', lastName: 'Smith', department: 'Mathematics', numRatings: 14 };
-    const jordan: RosterProf = { rmpId: 11, firstName: 'Jordan', lastName: 'Smith', department: 'Physics', numRatings: 8 };
     const act = vi.fn(async (): Promise<Reply> => ({ ok: true, state: makeState() }));
-
-    const paste = createPastePanel(act);
-    document.body.replaceChildren(paste.element);
-    paste.update(makeState());
-
-    paste.element.querySelector<HTMLButtonElement>('button[aria-controls="paste-panel"]')!.click();
-    const textarea = paste.element.querySelector<HTMLTextAreaElement>('#paste-schedule')!;
-    textarea.value = 'MATH 101 - Smith';
-    textarea.dispatchEvent(new Event('input'));
-
-    sendMock.mockResolvedValueOnce({ ok: true, state: makeState(), data: [alex, jordan] });
-    [...paste.element.querySelectorAll('button')].find((b) => b.textContent === 'Find professors')!.click();
+    const { paste } = openAndFind(act, 'MATH 101 - Smith', [alex, jordan]);
 
     await vi.waitFor(() =>
       expect(paste.element.querySelectorAll('fieldset input[type="radio"]')).toHaveLength(3),

@@ -246,7 +246,6 @@ function showCodeStep(
   const verify = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Sign in');
   const resend = h('button', { class: 'btn btn-ghost', type: 'button' }, 'Send a new code');
   resend.addEventListener('click', async () => {
-    if (resend.disabled) return;
     msg.replaceChildren();
     resend.disabled = true;
     try {

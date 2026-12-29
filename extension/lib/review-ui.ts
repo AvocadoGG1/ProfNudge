@@ -221,7 +221,7 @@ export async function mountReviewPanel(prof: TrackedProfessor, termLabel?: strin
       attendance: one(attend),
       grade: grade.value || undefined,
       tags: [...tags],
-      syncTags: tagsTouched || tags.size > 0,
+      syncTags: tagsTouched,
       comment: commentTouched ? comment.value : undefined,
     };
     fillBtn.disabled = true;

@@ -2,9 +2,10 @@
 // Token = base64url(HMAC-SHA256(ACTION_SECRET, "<action>:<target>")), truncated to 128 bits
 // so the links stay short enough to read in a plain-text email.
 
+import type { Action } from './nudge-action.ts';
 import { constantTimeEqual } from './nudges.ts';
 
-export type Action = 'done' | 'skip' | 'unsub';
+export type { Action };
 
 const enc = new TextEncoder();
 /** 16 bytes of HMAC = 22 base64url characters. */

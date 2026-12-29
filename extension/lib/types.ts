@@ -97,6 +97,9 @@ export type Msg =
   | { type: 'loadRoster'; force?: boolean } // roster of state.school; data: RosterProf[]
   | { type: 'searchProfessors'; text: string }; // name search within state.school; data: RosterProf[]
 
+/** Messages that only query Rate My Professors (not local/synced state). */
+export type QueryMsg = Extract<Msg, { type: 'searchSchools' | 'schoolById' | 'loadRoster' | 'searchProfessors' }>;
+
 /** Broadcast by the background (browser.runtime.sendMessage) while loadRoster pages through RMP. */
 export interface RosterProgress {
   type: 'rosterProgress';

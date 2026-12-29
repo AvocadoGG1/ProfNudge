@@ -22,7 +22,6 @@ section { padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .term-head strong { font-size: 14px; }
 .term-head input { font: inherit; font-size: 12px; padding: 2px 4px; }
 .term-err { padding: 0 0 6px; }
-.term-err[hidden] { display: none; }
 .prof { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .prof .name { flex: 1; min-width: 0; }
 .prof .name div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -57,7 +56,6 @@ button.link { border: 0; padding: 0; text-decoration: underline; color: inherit;
 .paste-section textarea { display: block; resize: vertical; }
 .paste-school, .paste-actions { display: flex; align-items: center; gap: 8px; }
 .paste-school { justify-content: space-between; }
-.paste-section button:disabled { opacity: .6; cursor: default; }
 .paste-section p { margin: 0; }
 .paste-error { padding: 0; }
 .paste-results { max-height: 145px; overflow: auto; }

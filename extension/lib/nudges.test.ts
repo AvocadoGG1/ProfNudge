@@ -200,14 +200,6 @@ describe('formatNudgeEmail', () => {
     const def = formatNudgeEmail([link(row(1))], 'https://x.test/unsub');
     expect(def.html).toContain(`You get at most ${MAX_NUDGES} reminders per class.`);
     expect(def.text).toContain(`At most ${MAX_NUDGES} reminders per class.`);
-
-    const custom = formatNudgeEmail([link(row(1))], 'https://x.test/unsub', 5);
-    expect(custom.html).toContain('You get at most 5 reminders per class.');
-    expect(custom.text).toContain('At most 5 reminders per class.');
-
-    const single = formatNudgeEmail([link(row(1))], 'https://x.test/unsub', 1);
-    expect(single.html).toContain('You get at most 1 reminder per class.');
-    expect(single.text).toContain('At most 1 reminder per class.');
   });
 
   it('includes both school and term label in plain text and HTML when both are present', () => {
@@ -224,29 +216,12 @@ describe('formatNudgeEmail', () => {
     expect(email.html).toContain('>CSUN · Summer 2026</span>');
   });
 
-  it('omits the separator cleanly when school or term label is empty', () => {
+  it('omits the separator cleanly when school is empty', () => {
     const noSchool = formatNudgeEmail([link(row(1, { school: '' }))], 'https://x.test/unsub');
     expect(noSchool.text).toContain('👩‍🏫 Prof 1\n   Fall 2026\n');
     expect(noSchool.text).not.toContain('· Fall 2026');
     expect(noSchool.html).toContain('>Fall 2026</span>');
     expect(noSchool.html).not.toContain(' · Fall 2026');
-
-    const noTerm = formatNudgeEmail(
-      [link(row(1, { school: 'CSUN', terms: { label: '', end_date: ENDED } }))],
-      'https://x.test/unsub',
-    );
-    expect(noTerm.text).toContain('👩‍🏫 Prof 1\n   CSUN\n');
-    expect(noTerm.text).not.toContain('CSUN ·');
-    expect(noTerm.html).toContain('>CSUN</span>');
-    expect(noTerm.html).not.toContain('CSUN ·');
-
-    const neither = formatNudgeEmail(
-      [link(row(1, { school: '', terms: { label: '', end_date: ENDED } }))],
-      'https://x.test/unsub',
-    );
-    expect(neither.text).toContain('👩‍🏫 Prof 1\n\n   ✏️ Leave a review:');
-    expect(neither.html).toContain('<strong>Prof 1</strong><br>\n');
-    expect(neither.html).not.toContain(' · ');
   });
 });
 

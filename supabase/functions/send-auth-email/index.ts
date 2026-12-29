@@ -11,7 +11,7 @@ import { Webhook } from 'npm:standardwebhooks@1.0.0';
 
 interface HookPayload {
   user?: { email?: unknown };
-  email_data?: { token?: unknown; email_action_type?: string };
+  email_data?: { token?: unknown };
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

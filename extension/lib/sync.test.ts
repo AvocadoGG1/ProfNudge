@@ -60,7 +60,7 @@ function setup() {
       if (p?.status === 'waiting') p.status = 'done';
     }),
     setUnsubscribed: call((id: string, unsubscribed: boolean) => void (account(id).unsubscribed = unsubscribed)),
-    fetchRemote: vi.fn(async (): Promise<{ terms: Term[]; professors: TrackedProfessor[]; unsubscribed?: boolean }> => {
+    fetchRemote: vi.fn(async (): Promise<{ terms: Term[]; professors: TrackedProfessor[]; unsubscribed: boolean }> => {
       if (env.offline) throw new Error('Failed to fetch');
       const { terms, profs, unsubscribed } = account(env.user!);
       return structuredClone({ terms: [...terms.values()], professors: [...profs.values()], unsubscribed });
@@ -85,6 +85,12 @@ function setup() {
       account(id).profs.set(`${p.rmpId}|${p.termKey}`, { ...p });
     },
     send: (msg: StateMsg) => store.handle(msg),
+    async sendOk(msg: StateMsg) {
+      const r = await store.handle(msg);
+      expect(r.ok).toBe(true);
+      if (!r.ok) throw new Error('expected ok');
+      return r;
+    },
     /** Change something the server can't be told about right now. */
     async offline(...msgs: StateMsg[]) {
       env.offline = true;
@@ -486,9 +492,7 @@ describe('permanent rejections (issue #2)', () => {
       // Server already has fall-2026; let track(bob) succeed to verify later items continue syncing.
     });
 
-    const r = await t.send({ type: 'sync' });
-    expect(r.ok).toBe(true);
-    if (!r.ok) throw new Error('expected ok');
+    const r = await t.sendOk({ type: 'sync' });
     expect(r.notice).toEqual({
       kind: 'rejected',
       message: 'Term end date must be between 2000 and 2100.',
@@ -521,9 +525,7 @@ describe('permanent rejections (issue #2)', () => {
     t.api.upsertTerm.mockRejectedValueOnce(endDateErr);
     t.api.insertTerm.mockRejectedValueOnce(endDateErr);
 
-    const r = await t.send(track(ada, '1800-01-01'));
-    expect(r.ok).toBe(true);
-    if (!r.ok) throw new Error('expected ok');
+    const r = await t.sendOk(track(ada, '1800-01-01'));
     expect(r.notice).toEqual({
       kind: 'rejected',
       message: 'Term end date must be between 2000 and 2100.',
@@ -561,9 +563,7 @@ describe('permanent rejections (issue #2)', () => {
     await t.offline(track(ada), track(bob));
     t.api.insertProfessor.mockRejectedValueOnce(rejection);
 
-    const r = await t.send({ type: 'sync' });
-    expect(r.ok).toBe(true);
-    if (!r.ok) throw new Error('expected ok');
+    const r = await t.sendOk({ type: 'sync' });
     expect(r.notice).toEqual({ kind: 'rejected', message: expectedMessage });
     expect(t.local().outbox).toEqual([]);
     expect(t.status('a', ada)).toBeUndefined();
@@ -581,16 +581,12 @@ describe('permanent rejections (issue #2)', () => {
     t.env.user = 'a';
     t.api.insertProfessor.mockRejectedValueOnce(err);
 
-    const r = await t.send(track(ada));
-    expect(r.ok).toBe(true);
-    if (!r.ok) throw new Error('expected ok');
+    const r = await t.sendOk(track(ada));
     expect(r.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
     expect(t.local().outbox.map((c) => c.type)).toEqual(['track']);
 
     // Next sync succeeds.
-    const r2 = await t.send({ type: 'sync' });
-    expect(r2.ok).toBe(true);
-    if (!r2.ok) throw new Error('expected ok');
+    const r2 = await t.sendOk({ type: 'sync' });
     expect(r2.notice).toBeUndefined();
     expect(t.local().outbox).toEqual([]);
     expect(t.status('a', ada)).toBe('waiting');
@@ -603,34 +599,24 @@ describe('offline local mutations (issue #5)', () => {
     await t.send(track(ada));
     t.env.offline = true;
 
-    const rTrack = await t.send(track(bob));
-    expect(rTrack.ok).toBe(true);
-    if (!rTrack.ok) throw new Error('expected ok');
+    const rTrack = await t.sendOk(track(bob));
     expect(rTrack.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
     expect(rTrack.state.professors.map((p) => p.rmpId)).toEqual([1, 2]);
 
     const charlie = { rmpId: 3, name: 'Charlie', school: 'Test State', course: 'CS 101' };
-    const rMany = await t.send({ type: 'trackMany', profs: [charlie], term: fall });
-    expect(rMany.ok).toBe(true);
-    if (!rMany.ok) throw new Error('expected ok');
+    const rMany = await t.sendOk({ type: 'trackMany', profs: [charlie], term: fall });
     expect(rMany.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
     expect(rMany.state.professors.map((p) => p.rmpId)).toEqual([1, 2, 3]);
 
-    const rEnd = await t.send(setEnd('2026-12-20'));
-    expect(rEnd.ok).toBe(true);
-    if (!rEnd.ok) throw new Error('expected ok');
+    const rEnd = await t.sendOk(setEnd('2026-12-20'));
     expect(rEnd.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
     expect(rEnd.state.terms[0]!.endDate).toBe('2026-12-20');
 
-    const rDone = await t.send({ type: 'markDone', rmpId: 1, termKey: fall.key });
-    expect(rDone.ok).toBe(true);
-    if (!rDone.ok) throw new Error('expected ok');
+    const rDone = await t.sendOk({ type: 'markDone', rmpId: 1, termKey: fall.key });
     expect(rDone.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
     expect(rDone.state.professors.find((p) => p.rmpId === 1)!.status).toBe('done');
 
-    const rUntrack = await t.send(untrack(bob));
-    expect(rUntrack.ok).toBe(true);
-    if (!rUntrack.ok) throw new Error('expected ok');
+    const rUntrack = await t.sendOk(untrack(bob));
     expect(rUntrack.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
     expect(rUntrack.state.professors.map((p) => p.rmpId)).toEqual([1, 3]);
 
@@ -713,9 +699,7 @@ describe('unsubscribed status and account-switch course cleanup (issue #18)', ()
     await t.send(track(ada));
     t.env.offline = true;
 
-    const r1 = await t.send({ type: 'setUnsubscribed', unsubscribed: false });
-    expect(r1.ok).toBe(true);
-    if (!r1.ok) throw new Error('expected ok');
+    const r1 = await t.sendOk({ type: 'setUnsubscribed', unsubscribed: false });
     expect(r1.notice).toEqual({ kind: 'offline', message: OFFLINE_SYNC_NOTICE });
     expect(r1.state.unsubscribed).toBeFalsy();
 

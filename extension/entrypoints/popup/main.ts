@@ -580,12 +580,11 @@ export function mountPopup(app: HTMLElement) {
     pendingBottomRender = false;
     render(lastState);
   };
-  const onPageHide = () => flushOnHide();
   const onVisibilityChange = () => {
     if (document.visibilityState === 'hidden') flushOnHide();
   };
   bottom.addEventListener('focusout', onBottomFocusOut);
-  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('pagehide', flushOnHide);
   document.addEventListener('visibilitychange', onVisibilityChange);
 
   /** Show local state right away, then catch up with the server. Staying offline is fine, so failures stay quiet. */
@@ -606,7 +605,7 @@ export function mountPopup(app: HTMLElement) {
 
   function dispose() {
     bottom.removeEventListener('focusout', onBottomFocusOut);
-    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('pagehide', flushOnHide);
     document.removeEventListener('visibilitychange', onVisibilityChange);
     if (pendingUntrack) {
       clearTimeout(pendingUntrack.timer);

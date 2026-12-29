@@ -1,28 +1,6 @@
 import { createClient, type SupportedStorage } from '@supabase/supabase-js';
-import {
-  ApiError,
-  friendlyErrorMessage,
-  friendlyRejectionMessage,
-  isAuthError,
-  isNetworkError,
-  isPermanentRejection,
-  isTransientError,
-  NETWORK_ERROR_MESSAGE,
-  OFFLINE_SYNC_NOTICE,
-} from './sync-errors';
+import { ApiError, friendlyErrorMessage } from './sync-errors';
 import type { Term, TrackedProfessor } from './types';
-
-export {
-  ApiError,
-  friendlyErrorMessage,
-  friendlyRejectionMessage,
-  isAuthError,
-  isNetworkError,
-  isPermanentRejection,
-  isTransientError,
-  NETWORK_ERROR_MESSAGE,
-  OFFLINE_SYNC_NOTICE,
-};
 
 function checkResponse(res: {
   error: { message: string; code?: string; details?: string; hint?: string } | null;
@@ -170,7 +148,7 @@ export async function setUnsubscribed(userId: string, unsubscribed: boolean) {
   checkResponse(res);
 }
 
-export async function fetchRemote(): Promise<{ terms: Term[]; professors: TrackedProfessor[]; unsubscribed?: boolean }> {
+export async function fetchRemote(): Promise<{ terms: Term[]; professors: TrackedProfessor[]; unsubscribed: boolean }> {
   const [t, p, settings] = await Promise.all([
     supabase.from('terms').select('term_key,label,end_date'),
     supabase.from('tracked_professors').select('rmp_id,name,school,term_key,status,nudges_sent'),

@@ -42,34 +42,12 @@ afterEach(() => {
 });
 
 describe('pickWaitingProfessor', () => {
-  it('prefers an ended waiting term over a future waiting term regardless of order', () => {
-    const picked = pickWaitingProfessor(
-      [tracked(7, spring27.key), tracked(7, fall26.key)],
-      [fall26, spring27],
-      7,
-      '2026-12-18',
-    );
-    expect(picked).toEqual({ prof: tracked(7, fall26.key), term: fall26 });
-  });
+  it('picks the earliest waiting term by endDate regardless of order', () => {
+    expect(pickWaitingProfessor([tracked(7, spring27.key), tracked(7, fall26.key)], [fall26, spring27], 7))
+      .toEqual({ prof: tracked(7, fall26.key), term: fall26 });
 
-  it('picks the earliest ended waiting term when multiple terms have ended', () => {
-    const picked = pickWaitingProfessor(
-      [tracked(7, fall26.key), tracked(7, spring26.key), tracked(7, spring27.key)],
-      [spring26, fall26, spring27],
-      7,
-      '2026-12-18',
-    );
-    expect(picked).toEqual({ prof: tracked(7, spring26.key), term: spring26 });
-  });
-
-  it('picks the earliest waiting term by endDate when none have ended yet', () => {
-    const picked = pickWaitingProfessor(
-      [tracked(7, spring27.key), tracked(7, fall26.key)],
-      [spring27, fall26],
-      7,
-      '2026-10-01',
-    );
-    expect(picked).toEqual({ prof: tracked(7, fall26.key), term: fall26 });
+    expect(pickWaitingProfessor([tracked(7, fall26.key), tracked(7, spring26.key), tracked(7, spring27.key)], [spring26, fall26, spring27], 7))
+      .toEqual({ prof: tracked(7, spring26.key), term: spring26 });
   });
 
   it('falls back deterministically when a term endDate is missing', () => {
@@ -77,7 +55,6 @@ describe('pickWaitingProfessor', () => {
       [tracked(7, 'mystery-term'), tracked(7, spring27.key)],
       [spring27],
       7,
-      '2026-10-01',
     );
     expect(pickedWithKnown?.prof.termKey).toBe(spring27.key);
 
@@ -85,7 +62,6 @@ describe('pickWaitingProfessor', () => {
       [tracked(7, 'z-term'), tracked(7, 'a-term')],
       [],
       7,
-      '2026-10-01',
     );
     expect(pickedUnknowns?.prof.termKey).toBe('a-term');
   });
@@ -95,7 +71,6 @@ describe('pickWaitingProfessor', () => {
       [tracked(7, fall26.key, 'done'), tracked(7, spring27.key, 'waiting')],
       [fall26, spring27],
       7,
-      '2026-12-18',
     );
     expect(picked?.prof.termKey).toBe(spring27.key);
 
@@ -103,7 +78,6 @@ describe('pickWaitingProfessor', () => {
       [tracked(7, fall26.key, 'done'), tracked(7, spring27.key, 'skipped')],
       [fall26, spring27],
       7,
-      '2026-12-18',
     );
     expect(none).toBeNull();
   });
@@ -137,7 +111,6 @@ describe('createRmpRouter', () => {
       mountReview,
       unmountReview,
       checkAddRatingForm: () => true,
-      now: () => new Date(2026, 11, 18), // 2026-12-18: Fall 2026 ended, Spring 2027 future
     });
 
     await route();

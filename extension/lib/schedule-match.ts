@@ -1,13 +1,6 @@
-import { matchSchedule, nameQueries } from './match';
+import { lastNameWord, matchSchedule, nameQueries } from './match';
 import { send } from './messaging';
 import type { RosterProf } from './types';
-
-function lastNameWord(name: string): string {
-  const words = name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-    .replace(/’/g, "'").replace(/[‐‑]/g, '-').match(/\p{L}+(?:[-']\p{L}+)*/gu) ?? [];
-  const last = words.at(-1) ?? '';
-  return words.length > 1 && /^(?:jr|sr|ii|iii|iv|v)$/.test(last) ? words.at(-2)! : last;
-}
 
 /** Match a pasted schedule to the roster, searching RMP by name for instructors the roster missed. */
 export async function findScheduleMatches(text: string, roster: RosterProf[], onNameSearch: () => void) {

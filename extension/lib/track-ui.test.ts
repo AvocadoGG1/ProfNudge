@@ -7,11 +7,16 @@ import { STATE_KEY, type AppState, type Status } from './types';
 vi.mock('./messaging', () => ({ send: vi.fn() }));
 const sendMock = vi.mocked(send);
 
-function stateWith(tracked: Record<string, Status>): AppState {
+function stateWith(
+  tracked: Record<string, Status>,
+  overrides: Partial<AppState> = {},
+  synced = true,
+): AppState {
   return {
     email: 'student@example.edu', pendingEmail: null, terms: [], school: null, courses: {},
     professors: Object.entries(tracked).map(([termKey, status]) => (
-      { rmpId: 7, name: 'Ada Lovelace', school: 'Test State', termKey, status, nudgesSent: 0, synced: true })),
+      { rmpId: 7, name: 'Ada Lovelace', school: 'Test State', termKey, status, nudgesSent: 0, synced })),
+    ...overrides,
   };
 }
 
@@ -182,10 +187,7 @@ describe('track button', () => {
   });
 
   it('keeps dialog label valid on the code step and restores focus on close', async () => {
-    sendMock.mockResolvedValueOnce({
-      ok: true,
-      state: { email: null, pendingEmail: null, terms: [], school: null, courses: {}, professors: [] },
-    });
+    sendMock.mockResolvedValueOnce({ ok: true, state: stateWith({}, { email: null }) });
     await mountTrackButton(7);
     const trigger = wrapButton()!;
     trigger.focus();
@@ -198,14 +200,7 @@ describe('track button', () => {
 
     sendMock.mockResolvedValueOnce({
       ok: true,
-      state: {
-        email: null,
-        pendingEmail: 'student@example.edu',
-        terms: [],
-        school: null,
-        courses: {},
-        professors: [{ rmpId: 7, name: 'Ada Lovelace', school: 'Test State', termKey: 'fall-2026', status: 'waiting', nudgesSent: 0, synced: false }],
-      },
+      state: stateWith({ 'fall-2026': 'waiting' }, { email: null, pendingEmail: 'student@example.edu' }, false),
     });
     dialog.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
 
@@ -311,17 +306,7 @@ describe('track button', () => {
     expect(root().querySelector('.backdrop')).toBe(backdrop);
 
     // Replacing the host for another professor cleans up the previous listener.
-    sendMock.mockResolvedValueOnce({
-      ok: true,
-      state: {
-        email: 'student@example.edu',
-        pendingEmail: null,
-        terms: [],
-        school: null,
-        courses: {},
-        professors: [],
-      },
-    });
+    sendMock.mockResolvedValueOnce({ ok: true, state: stateWith({}) });
     await mountTrackButton(8);
     expect(removeListener).toHaveBeenCalledTimes(1);
     expect(addListener).toHaveBeenCalledTimes(2);
@@ -335,10 +320,7 @@ describe('track button', () => {
 
   it('hardens code step resend and verifyCode against rejections and sets ARIA live regions on messages', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    sendMock.mockResolvedValueOnce({
-      ok: true,
-      state: { email: null, pendingEmail: null, terms: [], school: null, courses: {}, professors: [] },
-    });
+    sendMock.mockResolvedValueOnce({ ok: true, state: stateWith({}, { email: null }) });
     await mountTrackButton(7);
     wrapButton()!.click();
 
@@ -355,14 +337,7 @@ describe('track button', () => {
     step1Form.querySelector<HTMLInputElement>('input[type="email"]')!.value = 'student@example.edu';
     sendMock.mockResolvedValueOnce({
       ok: true,
-      state: {
-        email: null,
-        pendingEmail: 'student@example.edu',
-        terms: [],
-        school: null,
-        courses: {},
-        professors: [{ rmpId: 7, name: 'Ada Lovelace', school: 'Test State', termKey: 'fall-2026', status: 'waiting', nudgesSent: 0, synced: false }],
-      },
+      state: stateWith({ 'fall-2026': 'waiting' }, { email: null, pendingEmail: 'student@example.edu' }, false),
     });
     step1Form.dispatchEvent(new Event('submit', { cancelable: true }));
     await vi.waitFor(() => expect(root().querySelector('input[autocomplete="one-time-code"]')).not.toBeNull());

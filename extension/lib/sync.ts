@@ -7,7 +7,7 @@ import {
   isPermanentRejection,
   OFFLINE_SYNC_NOTICE,
 } from './sync-errors';
-import { courseKey, type AppState, type Msg, type SyncNotice, type Term, type TrackedProfessor } from './types';
+import { courseKey, type AppState, type Msg, type QueryMsg, type SyncNotice, type Term, type TrackedProfessor } from './types';
 
 /**
  * A local change the server hasn't confirmed yet. `userId` is the account it belongs to; null means it
@@ -36,13 +36,13 @@ export interface Deps {
   api: Pick<
     typeof Api,
     | 'storedUser' | 'currentUser' | 'sendCode' | 'verifyCode' | 'signOut' | 'deleteAccount' | 'fetchRemote'
-    | 'upsertTerm' | 'insertTerm' | 'insertProfessor' | 'deleteProfessor' | 'markDoneRemote'
-  > & Partial<Pick<typeof Api, 'setUnsubscribed'>>;
+    | 'upsertTerm' | 'insertTerm' | 'insertProfessor' | 'deleteProfessor' | 'markDoneRemote' | 'setUnsubscribed'
+  >;
   storage: { load(): Promise<Stored | undefined>; save(s: Local): Promise<void> };
 }
 
 /** Messages that read or change the tracked list. The rest only query RMP. */
-export type StateMsg = Exclude<Msg, { type: 'searchSchools' | 'schoolById' | 'loadRoster' | 'searchProfessors' }>;
+export type StateMsg = Exclude<Msg, QueryMsg>;
 
 const empty = (): Local => ({ pendingEmail: null, professors: [], terms: [], school: null, courses: {}, outbox: [] });
 
@@ -121,7 +121,7 @@ export function createStore({ api, storage }: Deps) {
       case 'done':
         return api.markDoneRemote(userId, c.rmpId, c.termKey);
       case 'unsubscribed':
-        return api.setUnsubscribed ? api.setUnsubscribed(userId, c.unsubscribed) : Promise.resolve();
+        return api.setUnsubscribed(userId, c.unsubscribed);
     }
   }
 
@@ -180,7 +180,7 @@ export function createStore({ api, storage }: Deps) {
           pendingEmail: null,
           terms: remote.terms,
           professors: remote.professors,
-          unsubscribed: remote.unsubscribed ?? false,
+          unsubscribed: remote.unsubscribed,
         });
         pruneCourses(s);
       } catch (err) {

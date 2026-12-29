@@ -14,14 +14,8 @@ const profNew: RosterProf = { rmpId: 2, firstName: 'Grace', lastName: 'Hopper', 
 
 function createStorageMock(initial: Record<string, unknown> = {}) {
   const data: Record<string, unknown> = { ...initial };
-  const get = vi.fn(async (keys?: null | string | string[] | Record<string, unknown>) => {
-    if (keys === null || keys === undefined) return { ...data };
+  const get = vi.fn(async (keys?: null | string) => {
     if (typeof keys === 'string') return keys in data ? { [keys]: data[keys] } : {};
-    if (Array.isArray(keys)) {
-      const out: Record<string, unknown> = {};
-      for (const k of keys) if (k in data) out[k] = data[k];
-      return out;
-    }
     return { ...data };
   });
   const set = vi.fn(async (items: Record<string, unknown>) => {
@@ -62,7 +56,7 @@ describe('getRoster', () => {
       [key]: { fetchedAt: Date.now() - 1000, profs: [profOld] },
     });
     (globalThis as unknown as { browser: unknown }).browser = { storage: { local: mock.storage } };
-    fetchRosterMock.mockResolvedValueOnce({ profs: [profNew], resultCount: 1 });
+    fetchRosterMock.mockResolvedValueOnce([profNew]);
 
     const profs = await getRoster(schoolA, { force: true });
     expect(profs).toEqual([profNew]);
@@ -87,7 +81,7 @@ describe('getRoster', () => {
     const cached = { fetchedAt: Date.now() - 1000, profs: [profOld] };
     const mock = createStorageMock({ [key]: cached });
     (globalThis as unknown as { browser: unknown }).browser = { storage: { local: mock.storage } };
-    fetchRosterMock.mockResolvedValueOnce({ profs: [], resultCount: 0 });
+    fetchRosterMock.mockResolvedValueOnce([]);
 
     const profs = await getRoster(schoolA, { force: true });
     expect(profs).toEqual([]);
@@ -106,7 +100,7 @@ describe('getRoster', () => {
       [staleKey2]: { fetchedAt: Date.now() - 9000, profs: [profOld] },
     });
     (globalThis as unknown as { browser: unknown }).browser = { storage: { local: mock.storage } };
-    fetchRosterMock.mockResolvedValueOnce({ profs: [profNew], resultCount: 1 });
+    fetchRosterMock.mockResolvedValueOnce([profNew]);
 
     const profs = await getRoster(schoolB);
     expect(profs).toEqual([profNew]);
@@ -124,7 +118,7 @@ describe('getRoster', () => {
     mock.storage.remove.mockRejectedValueOnce(new Error('storage busy'));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     (globalThis as unknown as { browser: unknown }).browser = { storage: { local: mock.storage } };
-    fetchRosterMock.mockResolvedValueOnce({ profs: [profNew], resultCount: 1 });
+    fetchRosterMock.mockResolvedValueOnce([profNew]);
 
     const profs = await getRoster(schoolB);
     expect(profs).toEqual([profNew]);

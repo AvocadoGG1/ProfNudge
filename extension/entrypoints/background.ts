@@ -4,7 +4,7 @@ import { schoolById, searchSchools, searchTeachers } from '@/lib/rmp';
 import { getRoster } from '@/lib/roster';
 import { createStore, type Local } from '@/lib/sync';
 import { friendlyErrorMessage } from '@/lib/sync-errors';
-import { STATE_KEY, type Msg, type RosterProgress } from '@/lib/types';
+import { STATE_KEY, type Msg, type QueryMsg, type RosterProgress } from '@/lib/types';
 
 const store = createStore({
   api,
@@ -14,31 +14,22 @@ const store = createStore({
   },
 });
 
-type Query = Extract<Msg, { type: 'searchSchools' | 'schoolById' | 'loadRoster' | 'searchProfessors' }>;
-
 function reportRosterProgress(loaded: number, total: number) {
   const progress: RosterProgress = { type: 'rosterProgress', loaded, total };
   void browser.runtime.sendMessage(progress).catch(() => {});
 }
 
-async function handleQuery(msg: Query): Promise<Reply> {
+async function handleQuery(msg: QueryMsg): Promise<Reply> {
   let result: Promise<unknown>;
   if (msg.type === 'searchSchools') {
-    result = searchSchools(msg.text).then((schools) => {
-      console.info('[ProfNudge] school search returned', schools.length);
-      return schools;
-    });
+    result = searchSchools(msg.text);
   } else if (msg.type === 'schoolById') {
     result = schoolById(msg.legacyId);
   } else {
     const { school } = await store.state();
     if (!school) throw new Error('Pick your school first.');
     result = msg.type === 'loadRoster'
-      ? getRoster(school, {
-        force: msg.force,
-        onProgress: reportRosterProgress,
-        onFetched: (profs, resultCount) => console.info('[ProfNudge] roster', school.name, profs.length, 'of', resultCount),
-      })
+      ? getRoster(school, { force: msg.force, onProgress: reportRosterProgress })
       : searchTeachers(msg.text, school.id);
   }
   const data = await result.catch((error) => {

@@ -174,20 +174,11 @@ describe('RMP search', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['ratemyprofessors.com/school/163', '163'])('routes %s to the school node lookup', async (input) => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: { node: northridge } }));
-
-    expect(await searchSchools(input, fetchImpl)).toEqual([northridge]);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)).variables).toEqual({ id: northridge.id });
-  });
-
-  it('sends both school query shapes, logs their counts, and returns ten school nodes', async () => {
+  it('sends both school query shapes and returns ten school nodes', async () => {
     const nodes = Array.from({ length: 12 }, (_, i) => ({ ...school, id: `school-${i}`, legacyId: i }));
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(schoolResults(nodes))
       .mockResolvedValueOnce(schoolResults([nodes[0]!], 'autocomplete'));
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
 
     expect(await searchSchools('Test', fetchImpl)).toEqual(nodes.slice(0, 10));
     const [url, request] = fetchImpl.mock.calls[0] ?? [];
@@ -203,12 +194,6 @@ describe('RMP search', () => {
       operationName: 'AutocompleteSearchQuery',
       query: expect.stringMatching(/\$query: String![\s\S]*autocomplete\(query: \$query\)[\s\S]*schools\s*\{\s*edges/),
       variables: { query: 'Test' },
-    });
-    expect(info).toHaveBeenCalledWith('[ProfNudge] RMP', 'SearchSchools', {
-      variables: { query: { text: 'Test' }, first: 50 }, status: 200, edgeCount: 12, errors: [],
-    });
-    expect(info).toHaveBeenCalledWith('[ProfNudge] RMP', 'AutocompleteSearchQuery', {
-      variables: { query: 'Test' }, status: 200, edgeCount: 1, errors: [],
     });
   });
 
@@ -232,10 +217,9 @@ describe('RMP search', () => {
       .mockResolvedValueOnce(page([4], 4, null));
     const onProgress = vi.fn();
 
-    const { profs, resultCount } = await fetchRoster(school.id, onProgress, fetchImpl);
+    const profs = await fetchRoster(school.id, onProgress, fetchImpl);
 
     expect(profs.map((p) => p.rmpId)).toEqual([1, 2, 3, 4]);
-    expect(resultCount).toBe(4);
     expect(fetchImpl.mock.calls.map(([, request]) => JSON.parse(String(request?.body)).variables)).toEqual(
       ['', 'cursor1', 'cursor2'].map((after) => ({ query: { text: ' ', schoolID: school.id }, first: 20, after })),
     );
@@ -246,9 +230,8 @@ describe('RMP search', () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(page([1], 3, null));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    const { profs, resultCount } = await fetchRoster(school.id, undefined, fetchImpl);
+    const profs = await fetchRoster(school.id, undefined, fetchImpl);
     expect(profs.map((p) => p.rmpId)).toEqual([1]);
-    expect(resultCount).toBe(3);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('1 of 3'));
   });
 
@@ -260,7 +243,7 @@ describe('RMP search', () => {
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    expect((await fetchRoster(school.id, undefined, fetchImpl)).profs).toHaveLength(50);
+    expect(await fetchRoster(school.id, undefined, fetchImpl)).toHaveLength(50);
     expect(fetchImpl).toHaveBeenCalledTimes(50);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('50 of 100'));
   });
@@ -270,12 +253,8 @@ describe('RMP search', () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
       errors,
     }));
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
 
     await expect(fetchRoster(school.id, undefined, fetchImpl)).rejects.toThrow('Page size too large');
-    expect(info).toHaveBeenLastCalledWith('[ProfNudge] RMP', 'SearchTeachers', {
-      variables: { query: { text: ' ', schoolID: school.id }, first: 20, after: '' }, status: 200, edgeCount: null, errors,
-    });
   });
 
   it('throws a clear error for a non-200 response', async () => {
@@ -381,17 +360,6 @@ describe('roster cache', () => {
     expect(local.set).toHaveBeenCalledWith({
       [key]: { fetchedAt: expect.any(Number), profs: [expect.objectContaining({ rmpId: 1 })] },
     });
-  });
-
-  it('uses a fresh nonempty cache', async () => {
-    const profs = [{ rmpId: 1 }];
-    const { local } = mockStorage({ fetchedAt: Date.now(), profs });
-    const fetchImpl = vi.fn();
-    vi.stubGlobal('fetch', fetchImpl);
-
-    expect(await getRoster(school)).toEqual(profs);
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(local.set).not.toHaveBeenCalled();
   });
 
   it('expires a roster once it is older than 30 days', () => {

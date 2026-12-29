@@ -168,7 +168,7 @@ export interface NudgeEmailItem {
 }
 
 /** Pure formatting for the nudge email (subject, HTML, plain text) so it can be unit-tested without Deno. */
-export function formatNudgeEmail(links: NudgeEmailItem[], unsub: string, maxNudges = MAX_NUDGES) {
+export function formatNudgeEmail(links: NudgeEmailItem[], unsub: string) {
   const items = links.map(({ row: r, done, skip }) => {
     const meta = [r.school, r.terms.label].map((s) => s?.trim()).filter(Boolean).map(esc).join(' · ');
     return `
@@ -184,7 +184,7 @@ export function formatNudgeEmail(links: NudgeEmailItem[], unsub: string, maxNudg
   const pluralTerms = termLabels.length !== 1;
   const termsHeading = `${formatList(termLabels)} ${pluralTerms ? 'are' : 'is'} over 🎓`;
   const htmlHeading = pluralTerms ? 'Your terms are over 🎓' : 'Your term is over 🎓';
-  const reminderLimit = `${maxNudges} ${maxNudges === 1 ? 'reminder' : 'reminders'}`;
+  const reminderLimit = `${MAX_NUDGES} reminders`;
   const subject =
     n === 1 ? `How was ${links[0]!.row.name}? Leave a 1-minute review` : `${n} professors are waiting for your review`;
   const html = `

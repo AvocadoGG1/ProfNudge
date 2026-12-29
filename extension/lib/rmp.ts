@@ -310,45 +310,30 @@ type TeacherPage = {
 };
 
 type GraphqlErrors = { message: string }[];
-type SearchConnections = {
-  newSearch?: { schools?: { edges: unknown[] }; teachers?: { edges: unknown[] } };
-  autocomplete?: { schools?: { edges: unknown[] } };
-};
 
 async function graphql<T>(operationName: string, query: string, variables: object, fetchImpl: typeof fetch): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
-  let status: number | null = null;
-  let edgeCount: number | null = null;
-  let errors: GraphqlErrors | undefined;
   try {
-    console.info('[ProfNudge] RMP', operationName, variables);
     const response = await fetchImpl(RMP_GRAPHQL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Basic dGVzdDp0ZXN0' },
       body: JSON.stringify({ operationName, query, variables }),
       signal: controller.signal,
     });
-    status = response.status;
     const payload = await response.json().catch((error: unknown) => {
-      if (status === 200) throw error;
+      if (response.status === 200) throw error;
       return {};
-    }) as { data?: T & SearchConnections; errors?: GraphqlErrors } | null;
-    const data = payload?.data;
-    errors = payload?.errors;
-    const connections = data?.newSearch;
-    edgeCount = connections?.schools?.edges?.length ?? connections?.teachers?.edges?.length
-      ?? data?.autocomplete?.schools?.edges?.length ?? null;
-    if (status !== 200) throw new Error(`Rate My Professors returned HTTP ${status}.`);
-    if (errors?.length) throw new Error(`Rate My Professors search failed: ${errors.map((e) => e.message).join('; ')}`);
-    if (!data) throw new Error('Rate My Professors returned no search data.');
-    return data;
+    }) as { data?: T; errors?: GraphqlErrors } | null;
+    if (response.status !== 200) throw new Error(`Rate My Professors returned HTTP ${response.status}.`);
+    if (payload?.errors?.length) throw new Error(`Rate My Professors search failed: ${payload.errors.map((e) => e.message).join('; ')}`);
+    if (!payload?.data) throw new Error('Rate My Professors returned no search data.');
+    return payload.data;
   } catch (error) {
     if (controller.signal.aborted) throw new Error('Rate My Professors search timed out.');
     throw error;
   } finally {
     clearTimeout(timer);
-    console.info('[ProfNudge] RMP', operationName, { variables, status, edgeCount, errors: errors ?? [] });
   }
 }
 
@@ -403,9 +388,6 @@ async function autocompleteSchools(text: string, fetchImpl: typeof fetch): Promi
 }
 
 export async function searchSchools(text: string, fetchImpl = fetch): Promise<School[]> {
-  const id = parseSchoolLink(text);
-  if (id !== null) return [await schoolById(id, fetchImpl)];
-
   const name = cleanSchoolName(text);
   if (!name) return [];
 
@@ -459,7 +441,7 @@ export async function fetchRoster(
   schoolId: string,
   onProgress?: (loaded: number, total: number) => void,
   fetchImpl = fetch,
-): Promise<{ profs: RosterProf[]; resultCount: number }> {
+): Promise<RosterProf[]> {
   const roster = new Map<number, RosterProf>();
   const cursors = new Set<string>();
   let after = '';
@@ -476,5 +458,5 @@ export async function fetchRoster(
     after = next;
   }
   if (roster.size < total) console.warn(`Rate My Professors returned ${roster.size} of ${total} professors.`);
-  return { profs: [...roster.values()], resultCount: total };
+  return [...roster.values()];
 }

@@ -36,7 +36,7 @@ function seasonFor(date: Date): Season {
   return 'fall';
 }
 
-export function makeTerm(season: Season, year: number): Term {
+function makeTerm(season: Season, year: number): Term {
   const [mm, dd] = DEFAULT_END[season];
   return {
     key: `${season}-${year}`,

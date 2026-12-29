@@ -47,6 +47,12 @@ function normalizeName(word: string): string {
   return word.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/’/g, "'").replace(/[‐‑]/g, '-');
 }
 
+export function lastNameWord(name: string): string {
+  const words = name.match(namePattern)?.map(normalizeName) ?? [];
+  const last = words.at(-1) ?? '';
+  return words.length > 1 && nameSuffixes.has(last) ? words.at(-2)! : last;
+}
+
 function nameTokens(text: string): Token[] {
   return Array.from(text.matchAll(namePattern), ({ 0: word, index }) => ({
     value: normalizeName(word),

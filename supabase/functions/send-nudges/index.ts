@@ -16,7 +16,7 @@ async function renderEmail(userId: string, rows: NudgeRow[]) {
   const unsub = await confirmUrl('unsub', userId);
   // RFC 8058 one-click POST from the mail client goes straight to the function.
   const oneClickUnsub = await actionUrl('unsub', userId);
-  return { ...formatNudgeEmail(links, unsub, MAX_NUDGES), oneClickUnsub };
+  return { ...formatNudgeEmail(links, unsub), oneClickUnsub };
 }
 
 /**

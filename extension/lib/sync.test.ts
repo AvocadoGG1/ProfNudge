@@ -781,11 +781,12 @@ describe('unsubscribed status and account-switch course cleanup (issue #18)', ()
     expect(bSynced.state!.unsubscribed).toBeFalsy();
   });
 
-  it('handles older fetchRemote mocks that omit unsubscribed', async () => {
-    t.env.user = 'a';
-    t.api.fetchRemote.mockResolvedValueOnce({ terms: [fall], professors: [prof(ada)] });
-    const r = await t.send({ type: 'sync' });
-    expect(r.ok).toBe(true);
-    expect(r.state!.unsubscribed).toBeFalsy();
+  it('resets unsubscribed when switching sessions directly without signing out first', async () => {
+    t.env.db('a').unsubscribed = true;
+    await t.signIn('a');
+    expect((await t.store.state()).unsubscribed).toBe(true);
+
+    t.env.user = 'b';
+    expect((await t.store.state()).unsubscribed).toBeFalsy();
   });
 });

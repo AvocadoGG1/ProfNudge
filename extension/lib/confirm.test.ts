@@ -66,19 +66,38 @@ describe('docs/confirm.html', () => {
   });
 
   it('hides the button and shows Done on a successful JSON response', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        Response.json({ ok: true, message: 'Nothing to change — this professor is already marked as reviewed.' }),
-      ),
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({ ok: true, message: 'Nothing to change — this professor is already marked as reviewed.' }),
     );
+    vi.stubGlobal('fetch', fetchMock);
     const { title, msg, go } = mountConfirm();
     go.click();
 
     await vi.waitFor(() => expect(title.textContent).toBe('Done'));
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://rgivwacrvekhghiihdgl.supabase.co/functions/v1/nudge-action?a=done&t=prof-1&k=sig-123',
+      { method: 'POST', headers: { 'Content-Type': 'text/plain' } },
+    );
     expect(msg.textContent).toBe('Nothing to change — this professor is already marked as reviewed.');
     expect(go.hidden).toBe(true);
     expect(go.disabled).toBe(false);
+  });
+
+  it('honors a valid ?api= override and rejects non-Supabase API hosts', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ ok: true, message: 'Skipped.' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { title, go } = mountConfirm('?a=skip&t=prof-2&k=sig-456&api=https://custom123.supabase.co');
+    go.click();
+
+    await vi.waitFor(() => expect(title.textContent).toBe('Done'));
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://custom123.supabase.co/functions/v1/nudge-action?a=skip&t=prof-2&k=sig-456',
+      { method: 'POST', headers: { 'Content-Type': 'text/plain' } },
+    );
+
+    const invalid = mountConfirm('?a=skip&t=prof-2&k=sig-456&api=https://evil.example.com');
+    expect(invalid.title.textContent).toBe('Link expired or invalid');
+    expect(invalid.go.hidden).toBe(true);
   });
 
   it('marks the status message as a polite ARIA live region', () => {

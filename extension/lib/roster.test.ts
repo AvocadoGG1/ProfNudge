@@ -116,18 +116,19 @@ describe('getRoster', () => {
     expect(mock.data[staleKey2]).toBeUndefined();
   });
 
-  it('saves the roster safely even when storage lacks remove', async () => {
-    const key = `profnudge:roster:${schoolA.id}`;
-    const data: Record<string, unknown> = {};
-    const local = {
-      get: vi.fn(async () => ({})),
-      set: vi.fn(async (items: Record<string, unknown>) => { Object.assign(data, items); }),
-    };
-    (globalThis as unknown as { browser: unknown }).browser = { storage: { local } };
+  it('still saves the fresh roster if pruning older caches fails', async () => {
+    const key = `profnudge:roster:${schoolB.id}`;
+    const mock = createStorageMock({
+      [`profnudge:roster:${schoolA.id}`]: { fetchedAt: Date.now() - 5000, profs: [profOld] },
+    });
+    mock.storage.remove.mockRejectedValueOnce(new Error('storage busy'));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    (globalThis as unknown as { browser: unknown }).browser = { storage: { local: mock.storage } };
     fetchRosterMock.mockResolvedValueOnce({ profs: [profNew], resultCount: 1 });
 
-    const profs = await getRoster(schoolA);
+    const profs = await getRoster(schoolB);
     expect(profs).toEqual([profNew]);
-    expect(data[key]).toEqual({ fetchedAt: Date.now(), profs: [profNew] });
+    expect(mock.storage.remove).toHaveBeenCalledWith([`profnudge:roster:${schoolA.id}`]);
+    expect(mock.data[key]).toEqual({ fetchedAt: Date.now(), profs: [profNew] });
   });
 });

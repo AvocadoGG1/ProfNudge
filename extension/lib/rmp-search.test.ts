@@ -377,7 +377,7 @@ describe('roster cache', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     expect(await getRoster(school, { force: true })).toMatchObject([{ rmpId: 1 }]);
-    expect(local.remove).not.toHaveBeenCalledWith(key);
+    expect(local.remove).not.toHaveBeenCalled();
     expect(local.set).toHaveBeenCalledWith({
       [key]: { fetchedAt: expect.any(Number), profs: [expect.objectContaining({ rmpId: 1 })] },
     });

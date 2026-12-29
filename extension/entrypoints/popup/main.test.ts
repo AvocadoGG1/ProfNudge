@@ -297,7 +297,7 @@ describe('popup untrack undo flow', () => {
     expect(sendMock).toHaveBeenCalledTimes(1);
   });
 
-  it('flushes a pending untrack once on pagehide / visibilitychange', async () => {
+  it('flushes a pending untrack once on visibilitychange when hidden', async () => {
     vi.useFakeTimers();
     await startPopup(makeState());
     sendMock.mockResolvedValueOnce({ ok: true, state: makeState({ professors: [GRACE] }) });
@@ -305,8 +305,22 @@ describe('popup untrack undo flow', () => {
     untrackBtn('Ada Lovelace')!.click();
     expect(sendMock).not.toHaveBeenCalled();
 
-    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock).toHaveBeenCalledWith({ type: 'untrack', rmpId: 1, termKey: 'fall-2026' });
+  });
+
+  it('flushes a pending untrack on pagehide', async () => {
+    vi.useFakeTimers();
+    await startPopup(makeState());
+    sendMock.mockResolvedValueOnce({ ok: true, state: makeState({ professors: [GRACE] }) });
+
+    untrackBtn('Ada Lovelace')!.click();
+    expect(sendMock).not.toHaveBeenCalled();
+
     window.dispatchEvent(new Event('pagehide'));
 
     expect(sendMock).toHaveBeenCalledTimes(1);

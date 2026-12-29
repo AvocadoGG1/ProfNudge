@@ -200,15 +200,24 @@ describe('matchSchedule', () => {
   });
 
   it('matches a 300-line paste against 6,000 professors without comparing every pair', () => {
-    const roster = fillerRoster(6000);
+    let lastNameReads = 0;
+    const roster = fillerRoster(6000).map((person) => {
+      const { lastName } = person;
+      return Object.defineProperty({ ...person }, 'lastName', {
+        enumerable: true,
+        get() {
+          lastNameReads++;
+          return lastName;
+        },
+      });
+    });
     const schedule = roster.slice(-300).map((person) => `CS101 - 01  Lec  MWF 9:00-9:50  ENG 120  ${fullName(person)}`).join('\n');
-    const start = performance.now();
+    lastNameReads = 0;
     const results = matchSchedule(schedule, roster);
-    const elapsed = performance.now() - start;
     expect(results).toHaveLength(300);
     expect(results.every(({ confidence }) => confidence === 'confident')).toBe(true);
-    // Normally tens of ms. The limit is loose so a slow or busy machine (CI) does not fail it.
-    expect(elapsed).toBeLessThan(1000);
+    // Indexed by surname once rather than scanning every professor per line (which would be 1.8M reads).
+    expect(lastNameReads).toBe(roster.length);
   });
 });
 

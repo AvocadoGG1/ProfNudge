@@ -33,11 +33,44 @@ step "Applying database migrations"
 $SB db push --remote
 
 step "Function secrets"
-if $SB secrets list 2>/dev/null | grep -q "ACTION_SECRET"; then
+SECRETS_LIST="$($SB secrets list)"
+HAS_ACTION_SECRET=0
+HAS_CRON_SECRET=0
+if printf '%s\n' "$SECRETS_LIST" | grep -qw "ACTION_SECRET"; then
+  HAS_ACTION_SECRET=1
+fi
+if printf '%s\n' "$SECRETS_LIST" | grep -qw "CRON_SECRET"; then
+  HAS_CRON_SECRET=1
+fi
+
+NEED_ACTION_SECRET=$((1 - HAS_ACTION_SECRET))
+NEED_CRON_SECRET=$((1 - HAS_CRON_SECRET))
+if [[ "$HAS_CRON_SECRET" == 1 ]]; then
+  cat > "$TMP/check-vault.sql" <<'SQL'
+select case
+  when exists (select 1 from vault.secrets where name = 'profnudge_cron_secret')
+  then 'VAULT_' || 'HAS_CRON_SECRET'
+  else 'VAULT_' || 'MISSING_CRON_SECRET'
+end;
+SQL
+  VAULT_CHECK="$($SB db query --remote -f "$TMP/check-vault.sql")"
+  if printf '%s\n' "$VAULT_CHECK" | grep -q "VAULT_HAS_CRON_SECRET"; then
+    NEED_CRON_SECRET=0
+  elif printf '%s\n' "$VAULT_CHECK" | grep -q "VAULT_MISSING_CRON_SECRET"; then
+    echo "CRON_SECRET is missing from Vault; regenerating it so the cron job and function match."
+    NEED_CRON_SECRET=1
+  else
+    echo "Could not verify profnudge_cron_secret in Vault; aborting without changing secrets." >&2
+    exit 1
+  fi
+fi
+
+if [[ "$NEED_ACTION_SECRET" == 0 && "$NEED_CRON_SECRET" == 0 ]]; then
   echo "ACTION_SECRET and CRON_SECRET already set; keeping them."
-  NEW_SECRETS=0
-else
-  NEW_SECRETS=1
+elif [[ "$NEED_ACTION_SECRET" == 0 ]]; then
+  echo "ACTION_SECRET already set; keeping it."
+elif [[ "$NEED_CRON_SECRET" == 0 ]]; then
+  echo "CRON_SECRET already set; keeping it."
 fi
 
 read -rsp "Resend API key (input hidden, leave blank to keep the current one): " RESEND_KEY; echo
@@ -48,10 +81,13 @@ read -rp  'Confirm page URL, e.g. https://<user>.github.io/ProfNudge/confirm.htm
 [[ -n "$RESEND_KEY" ]] && printf 'RESEND_API_KEY=%s\n' "$RESEND_KEY" >> "$TMP/secrets.env"
 [[ -n "$MAIL_FROM"  ]] && printf 'MAIL_FROM="%s"\n' "$MAIL_FROM" >> "$TMP/secrets.env"
 [[ -n "$CONFIRM_URL" ]] && printf 'CONFIRM_URL=%s\n' "$CONFIRM_URL" >> "$TMP/secrets.env"
-if [[ "$NEW_SECRETS" == 1 ]]; then
+if [[ "$NEED_ACTION_SECRET" == 1 ]]; then
   ACTION_SECRET="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
+  printf 'ACTION_SECRET=%s\n' "$ACTION_SECRET" >> "$TMP/secrets.env"
+fi
+if [[ "$NEED_CRON_SECRET" == 1 ]]; then
   CRON_SECRET="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
-  printf 'ACTION_SECRET=%s\nCRON_SECRET=%s\n' "$ACTION_SECRET" "$CRON_SECRET" >> "$TMP/secrets.env"
+  printf 'CRON_SECRET=%s\n' "$CRON_SECRET" >> "$TMP/secrets.env"
 fi
 if [[ -s "$TMP/secrets.env" ]]; then
   $SB secrets set --env-file "$TMP/secrets.env"
@@ -65,7 +101,7 @@ step "Storing the cron job's URL and secret in Vault"
   echo "  select id into v from vault.secrets where name = 'profnudge_project_url';"
   echo "  if v is null then perform vault.create_secret('$URL', 'profnudge_project_url');"
   echo "  else perform vault.update_secret(v, '$URL'); end if;"
-  if [[ "$NEW_SECRETS" == 1 ]]; then
+  if [[ "$NEED_CRON_SECRET" == 1 ]]; then
     echo "  select id into v from vault.secrets where name = 'profnudge_cron_secret';"
     echo "  if v is null then perform vault.create_secret('$CRON_SECRET', 'profnudge_cron_secret');"
     echo "  else perform vault.update_secret(v, '$CRON_SECRET'); end if;"

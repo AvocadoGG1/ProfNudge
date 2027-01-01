@@ -68,6 +68,21 @@ describe('runNudges', () => {
     expect((await t.run()).emailsSent).toBe(0);
   });
 
+  it('still emails everyone else when one account tracks thousands of professors', async () => {
+    const flood = Array.from({ length: 5000 }, (_, i) => row(i, { user_id: 'flooder' }));
+    let clock = 0;
+    const t = setup([...flood, row(9000, { user_id: 'student' })], { now: () => clock });
+    const claim = t.deps.claim;
+    t.deps.claim = async (r, at) => {
+      clock += 50; // one database round trip
+      return claim(r, at);
+    };
+    await t.run();
+    expect(t.sent.map((s) => s.to)).toEqual(['flooder@x.edu', 'student@x.edu']);
+    expect(t.sent[0]!.ids.length).toBeLessThanOrEqual(50);
+    expect(clock).toBeLessThan(10_000);
+  });
+
   it('is not stopped by a bad row', async () => {
     const t = setup([row(1, { nudges_sent: -1 }), row(2, { terms: { label: '', end_date: '-infinity' } }), row(3)]);
     expect((await t.run()).emailsSent).toBe(1);

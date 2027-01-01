@@ -56,6 +56,8 @@ const LOOKUP_SIZE = 100;
 /** Start no new emails after this long, before the platform stops the function. The rest go out tomorrow. */
 const BUDGET_MS = 100_000;
 const TRIES = 3;
+/** Each row costs a database update, so one account with a huge list must not use up everyone's time. The rest go out tomorrow. */
+const MAX_ROWS_PER_EMAIL = 30;
 
 type Outcome = 'sent' | 'rejected' | 'unknown';
 
@@ -84,7 +86,7 @@ async function deliver({ post, sleep }: Required<Pick<NudgeDeps, 'post' | 'sleep
 const message = (e: unknown) => (e as Error)?.message ?? String(e);
 
 /**
- * Email each student once, listing every professor whose next nudge is due.
+ * Email each student once, listing every professor whose next nudge is due (up to MAX_ROWS_PER_EMAIL).
  * Throws before anyone is emailed if the rows or the unsubscribes can't be loaded. After that, a problem
  * with one student is recorded in `failures` and the rest still get their email.
  */
@@ -102,8 +104,8 @@ export async function runNudges(deps: NudgeDeps, today: string) {
       if (!isDue(r.terms.end_date, r.nudges_sent, r.last_nudged_at, today)) continue;
       due++;
       const rows = byUser.get(r.user_id);
-      if (rows) rows.push(r);
-      else byUser.set(r.user_id, [r]);
+      if (!rows) byUser.set(r.user_id, [r]);
+      else if (rows.length < MAX_ROWS_PER_EMAIL) rows.push(r);
     }
   }
 

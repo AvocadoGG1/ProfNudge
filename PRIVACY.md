@@ -16,7 +16,7 @@ ProfNudge sends you reminders to review professors you chose to track. This page
 ## What goes to Rate My Professors
 
 - When you search for a school or professor, your search text.
-- When you paste a class schedule, the **names found in it**, to look up your professors. ProfNudge can't always tell whose name it is, so this can include your own name or a course title if it is in the text you paste. The rest of the schedule is not sent.
+- When you paste a class schedule, up to 20 pieces of it that look like **names**, to look up your professors. ProfNudge can't always tell what is a professor's name, so this can include your own name, other capitalized words such as a course title or street, and whatever is on the same line after "Instructor:", such as a room, email address or grade. Leave out anything you don't want looked up.
 - The review you submit yourself on their page.
 
 These requests go straight from your browser to Rate My Professors, so they can see them the same way as when you use their site.
@@ -33,6 +33,7 @@ These requests go straight from your browser to Rate My Professors, so they can 
 - The ProfNudge maintainer.
 - **Supabase**, which stores the data above and handles sign-in.
 - **Resend**, which delivers the emails. It sees your email address and what each email says: your sign-in code, or the professors, school and term in a reminder.
+- **GitHub**, which hosts the page that opens when you click Already reviewed, Skip or Unsubscribe in an email. It sees the visit, like any website.
 
 Nothing is sold or shared for advertising.
 
@@ -40,4 +41,4 @@ ProfNudge's use of this data complies with the [Chrome Web Store User Data Polic
 
 ## Deleting your data
 
-Click **Delete my account** in the extension popup, or open an issue at https://github.com/AvocadoGG1/ProfNudge/issues and the maintainer will delete it (the issue is public, so don't put your email address in it). Deleting your account removes your email address, tracked professors, terms and settings from the ProfNudge database right away. Emails already sent, and short-lived logs at Supabase and Resend, are not removed by that button. Unsubscribing from emails stops all reminders immediately. You can turn them back on in the popup.
+Click **Delete my account** in the extension popup, or open an issue at https://github.com/AvocadoGG1/ProfNudge/issues and the maintainer will delete it (the issue is public, so don't put your email address in it). Deleting your account removes the account, tracked professors, terms and settings right away. That button does not remove emails already sent, or the sign-in and delivery logs kept at Supabase and Resend, which can include your email address. Unsubscribing from emails stops all reminders immediately. You can turn them back on in the popup.

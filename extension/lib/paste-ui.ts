@@ -49,7 +49,7 @@ export function createPastePanel(act: (msg: Msg) => Promise<Reply>) {
   const composer = h('div', { class: 'paste-stack', hidden: true },
     h('div', {}, h('label', { for: textarea.id }, 'Class schedule'), textarea,
       h('div', { id: 'paste-schedule-hint', class: 'muted' },
-        'Names in it are looked up on Rate My Professors. That can include yours, so leave it out. Nothing you paste is sent to ProfNudge.')),
+        'Names in it, and sometimes words next to them, are looked up on Rate My Professors. Leave out your own name and anything private. Nothing you paste is sent to ProfNudge.')),
     h('div', { class: 'paste-actions' }, find),
     progress,
     searchStatus,

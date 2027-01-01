@@ -31,9 +31,9 @@ Copy these into the Chrome Web Store Developer Dashboard. Upload `extension/.out
 >
 > PRIVATE BY DESIGN
 > • Your review text, scores, tags and grade are never sent to ProfNudge. It only fills in the form on the page.
-> • Your pasted schedule is never sent to ProfNudge. Names found in it are looked up on Rate My Professors, straight from your browser.
+> • Your pasted schedule is never sent to ProfNudge. Names in it, and sometimes words next to them, are looked up on Rate My Professors, straight from your browser.
 > • The server stores your email, which professors you track and whether each is reviewed or skipped, your term end dates, reminders sent, and whether reminders are paused.
-> • Delete your account and all data from the popup at any time.
+> • Delete your account, tracked professors and settings from the popup at any time.
 >
 > OPEN SOURCE
 > ProfNudge is free and open source (MIT): https://github.com/AvocadoGG1/ProfNudge
@@ -66,7 +66,7 @@ Copy these into the Chrome Web Store Developer Dashboard. Upload `extension/.out
 
 **Data usage** — check these and nothing else:
 
-- **Personally identifiable information:** email address (sign-in and reminders), and names found in a pasted schedule (looked up on Rate My Professors).
+- **Personally identifiable information:** email address (sign-in and reminders), and names in a pasted schedule, sometimes with words next to them (looked up on Rate My Professors).
 - **Authentication information:** the emailed sign-in code and the sign-in session.
 - **User activity:** ProfNudge watches for a click on Rate My Professors' Submit button and for its reply, and saves that the professor was reviewed.
 - **Website content:** the names and IDs of professors you choose to track, retrieved from Rate My Professors.
@@ -82,6 +82,7 @@ Certify all three: not sold to third parties; not used or transferred for purpos
 
 ## Before submitting
 
-- [x] Sending domain verified in Resend (`mail.andrewleopold.com`), `MAIL_FROM` uses it, click tracking off, `EMAIL_HTML=true`. Email links go to https://andrewleopold.com/ProfNudge/confirm.
+- [x] Sending domain verified in Resend (`mail.andrewleopold.com`), `MAIL_FROM` uses it, click tracking off, `EMAIL_HTML=true`.
+- [ ] The confirm page that email links open (the `CONFIRM_URL` secret) loads, and its button works.
 - [ ] A friend signs in with a non-Gmail address and gets the code.
 - [ ] `npm run zip` from a clean build, and the zip loads with "Load unpacked" after extracting.

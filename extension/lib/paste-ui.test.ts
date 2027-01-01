@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nameQueries } from './match';
 import { send, type Reply } from './messaging';
 import { createPastePanel } from './paste-ui';
 import type { AppState, Msg, RosterProf, School } from './types';
@@ -57,7 +58,7 @@ function openAndFind(
 }
 
 describe('paste panel', () => {
-  it('says that names in the pasted text are sent to Rate My Professors', async () => {
+  it('says that names in the pasted text, and words next to them, are sent to Rate My Professors', async () => {
     const act = vi.fn(async (): Promise<Reply> => ({ ok: true, state: makeState() }));
     sendMock.mockResolvedValue({ ok: true, state: makeState(), data: [] });
     const { panel, textarea } = openAndFind(act, 'Jamie Rivera\nCOMP 110 Grace Hopper', roster);
@@ -68,7 +69,9 @@ describe('paste panel', () => {
       { type: 'searchProfessors', text: 'Grace Hopper' },
     ]);
     const hint = panel.querySelector(`#${textarea.getAttribute('aria-describedby')}`);
-    expect(hint?.textContent).toMatch(/names.*Rate My Professors/i);
+    expect(hint?.textContent).toMatch(/names.*words next to them.*Rate My Professors/i);
+    // Everything after an instructor label is searched, not only the name. If this gets trimmed, update PRIVACY.md.
+    expect(nameQueries('Instructor: Grace Hopper (hopper@x.edu) Room 101')).toEqual(['Grace Hopper (hopper@x.edu) Room 101']);
   });
 
   it('closes and resets cleanly after local save even when syncing fails offline', async () => {

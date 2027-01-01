@@ -57,6 +57,20 @@ function openAndFind(
 }
 
 describe('paste panel', () => {
+  it('says that names in the pasted text are sent to Rate My Professors', async () => {
+    const act = vi.fn(async (): Promise<Reply> => ({ ok: true, state: makeState() }));
+    sendMock.mockResolvedValue({ ok: true, state: makeState(), data: [] });
+    const { panel, textarea } = openAndFind(act, 'Jamie Rivera\nCOMP 110 Grace Hopper', roster);
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledTimes(3));
+    // Anything that looks like a name is searched, which can include the student's own.
+    expect(sendMock.mock.calls.slice(1).map(([msg]) => msg)).toEqual([
+      { type: 'searchProfessors', text: 'Jamie Rivera' },
+      { type: 'searchProfessors', text: 'Grace Hopper' },
+    ]);
+    const hint = panel.querySelector(`#${textarea.getAttribute('aria-describedby')}`);
+    expect(hint?.textContent).toMatch(/names.*Rate My Professors/i);
+  });
+
   it('closes and resets cleanly after local save even when syncing fails offline', async () => {
     const act = vi.fn(async (_msg: Msg): Promise<Reply> => ({
       ok: true,

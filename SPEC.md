@@ -62,7 +62,7 @@ The server stores **only reminder data**. The extension also keeps some data loc
 | `user_settings` | user, unsubscribed flag |
 | Browser only | chosen paste-in school, cached RMP roster and course codes |
 
-The email address is stored in Supabase Auth. **Pasted schedule text, review text, scores, tags and grades stay in the browser.**
+The email address is stored in Supabase Auth. **Pasted schedule text, review text, scores, tags and grades are never sent to the ProfNudge server.** Names found in a pasted schedule are sent to RMP's search.
 
 ## Out of v1
 

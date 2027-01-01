@@ -59,7 +59,7 @@ ProfNudge is an open-source browser extension that reminds you to rate your prof
 
 ## Privacy
 
-The server only knows your email and which professors to remind you about. **Your review text, scores and grade never leave your browser.** See [PRIVACY.md](PRIVACY.md).
+The server only knows your email and which professors to remind you about. **Your review text, scores and grade are never sent to ProfNudge.** See [PRIVACY.md](PRIVACY.md).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

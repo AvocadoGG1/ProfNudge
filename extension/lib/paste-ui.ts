@@ -26,7 +26,7 @@ export function createPastePanel(act: (msg: Msg) => Promise<Reply>) {
   const wrongSchool = h('div', { class: 'muted', hidden: true }, 'Wrong school? ',
     h('button', { class: 'link', type: 'button', onclick: changeSchool }, 'Change it.'));
   const error = h('div', { class: 'err paste-error', role: 'alert', hidden: true });
-  const textarea = h('textarea', { id: 'paste-schedule', rows: '4', placeholder: 'Paste your class schedule from your school portal' });
+  const textarea = h('textarea', { id: 'paste-schedule', rows: '4', 'aria-describedby': 'paste-schedule-hint', placeholder: 'Paste your class schedule from your school portal' });
   const find = h('button', { class: 'primary', type: 'button', disabled: true, onclick: () => findProfessors() }, 'Find professors');
   const refresh = h('button', { class: 'link', type: 'button', onclick: () => findProfessors(true) }, 'Refresh list');
   const matches = h('div', { class: 'paste-matches' });
@@ -47,7 +47,9 @@ export function createPastePanel(act: (msg: Msg) => Promise<Reply>) {
     h('div', {}, track),
   );
   const composer = h('div', { class: 'paste-stack', hidden: true },
-    h('div', {}, h('label', { for: textarea.id }, 'Class schedule'), textarea),
+    h('div', {}, h('label', { for: textarea.id }, 'Class schedule'), textarea,
+      h('div', { id: 'paste-schedule-hint', class: 'muted' },
+        'Names in it are looked up on Rate My Professors. That can include yours, so leave it out. Nothing you paste is sent to ProfNudge.')),
     h('div', { class: 'paste-actions' }, find),
     progress,
     searchStatus,

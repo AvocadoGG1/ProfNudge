@@ -30,9 +30,9 @@ Copy these into the Chrome Web Store Developer Dashboard. Upload `extension/.out
 > • Add someone else by searching for professors at your school.
 >
 > PRIVATE BY DESIGN
-> • Your review text, scores, tags and grade never leave your browser. ProfNudge only fills in the form on the page.
-> • Your pasted schedule and course codes stay in your browser.
-> • The server only knows your email, which professors you track and whether each is reviewed or skipped, your term end dates, and whether reminders are paused.
+> • Your review text, scores, tags and grade are never sent to ProfNudge. It only fills in the form on the page.
+> • Your pasted schedule is never sent to ProfNudge. Names found in it are looked up on Rate My Professors, straight from your browser.
+> • The server stores your email, which professors you track and whether each is reviewed or skipped, your term end dates, reminders sent, and whether reminders are paused.
 > • Delete your account and all data from the popup at any time.
 >
 > OPEN SOURCE
@@ -66,7 +66,9 @@ Copy these into the Chrome Web Store Developer Dashboard. Upload `extension/.out
 
 **Data usage** — check these and nothing else:
 
-- **Personally identifiable information:** email address (sign-in and reminders).
+- **Personally identifiable information:** email address (sign-in and reminders), and names found in a pasted schedule (looked up on Rate My Professors).
+- **Authentication information:** the emailed sign-in code and the sign-in session.
+- **User activity:** ProfNudge watches for a click on Rate My Professors' Submit button and for its reply, and saves that the professor was reviewed.
 - **Website content:** the names and IDs of professors you choose to track, retrieved from Rate My Professors.
 
 Certify all three: not sold to third parties; not used or transferred for purposes unrelated to the single purpose; not used for creditworthiness or lending.

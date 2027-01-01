@@ -354,7 +354,7 @@ function openDialog(
     'form',
     {},
     h('h2', { id: DIALOG_TITLE_ID }, `Remind me to review ${prof.name}`),
-    h('div', { class: 'muted' }, 'We email you when the term ends — 3 reminders max. Your review itself never leaves your browser.'),
+    h('div', { class: 'muted' }, 'We email you when the term ends — 3 reminders max. ProfNudge never sees your review.'),
     h('label', { for: 'pn-track-term' }, 'Which term are you taking this class?'),
     termSel,
     h('label', { for: 'pn-track-end' }, 'When does that term end (after finals)?'),

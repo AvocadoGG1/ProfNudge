@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.5
+
+### Changed
+
+- The paste box says that names in your schedule, and sometimes words next to them, are looked up on Rate My Professors.
+- The Track dialog says ProfNudge never sees your review. The old text said your review never leaves your browser, but it does go to Rate My Professors when you submit it.
+- The privacy policy lists everything that is stored, who sees it, and what deleting your account leaves behind.
+
+### Fixed
+
+- Changes waiting to sync are kept, and your list no longer looks empty, when your sign-in runs out in the middle of a sync.
+- Changes are kept when a web filter blocks a save with an empty "not found" page.
+
+### Server
+
+- One account can track up to 300 professors, and a reminder email lists up to 30. The rest follow the next day.
+- Requests that are not signed in can no longer reach the database tables.
+- Email-change requests are refused, since ProfNudge has no such feature.
+- The Already reviewed, Skip and Unsubscribe links in new reminder emails open a working page again.
+
 ## 0.2.4
 
 Everything since 0.2.3 (the last Chrome Web Store release).

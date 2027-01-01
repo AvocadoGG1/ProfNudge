@@ -11,7 +11,7 @@ import { Webhook } from 'npm:standardwebhooks@1.0.0';
 
 interface HookPayload {
   user?: { email?: unknown };
-  email_data?: { token?: unknown };
+  email_data?: { token?: unknown; email_action_type?: unknown };
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -54,6 +54,10 @@ Deno.serve(async (req) => {
   if (!resendApiKey) return fail(500, 'RESEND_API_KEY is not set');
   const mailFrom = Deno.env.get('MAIL_FROM');
   if (!mailFrom) return fail(500, 'MAIL_FROM is not set');
+
+  // ProfNudge has no "change my email". That token can be the proof of owning the new address, and
+  // user.email is still the old one, so sending it there would let anyone claim someone else's address.
+  if (payload?.email_data?.email_action_type === 'email_change') return fail(400, 'Changing your email is not supported');
 
   const email = payload?.user?.email;
   const token = payload?.email_data?.token;

@@ -201,4 +201,24 @@ describe('paste panel', () => {
     expect(trackBtn.textContent).toBe('Track 0 professors');
     expect(trackBtn.disabled).toBe(true);
   });
+
+  it.each(['ratemyprofessors.com/school/157', '157'])('looks up a school pasted as %s and picks it', async (text) => {
+    const act = vi.fn(async (_msg: Msg): Promise<Reply> => ({ ok: true, state: makeState() }));
+    const paste = createPastePanel(act);
+    document.body.replaceChildren(paste.element);
+    paste.update({ ...makeState(), school: null });
+    paste.element.querySelector<HTMLButtonElement>('button[aria-controls="paste-panel"]')!.click();
+
+    sendMock.mockResolvedValueOnce({ ok: true, state: makeState(), data: school });
+    const input = paste.element.querySelector<HTMLInputElement>('#paste-school')!;
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+
+    const result = () => paste.element.querySelector<HTMLButtonElement>('.paste-results button');
+    await vi.waitFor(() => expect(result()?.textContent).toContain('Test State'));
+    expect(sendMock.mock.calls).toEqual([[{ type: 'schoolById', legacyId: 157 }]]);
+
+    result()!.click();
+    expect(act).toHaveBeenCalledWith({ type: 'setSchool', school });
+  });
 });

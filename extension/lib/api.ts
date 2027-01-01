@@ -34,6 +34,12 @@ const extensionStorage: SupportedStorage = {
 const SESSION_KEY = `sb-${new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split('.')[0]}-auth-token`;
 
 async function supabaseFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  // With no usable session, supabase-js sends the public key as the token. To that visitor every table looks
+  // empty and a delete "succeeds" on nothing, so a sync would drop saves. Every table and RPC here needs a user.
+  if (new Headers(init?.headers).get('Authorization') === `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`
+    && new URL(input instanceof Request ? input.url : input).pathname.startsWith('/rest/v1/')) {
+    return Response.json({ message: 'Couldn’t confirm you’re signed in. Try again, or sign out and back in.' }, { status: 401 });
+  }
   // State changes run one at a time, so a stalled request must not hold up the rest.
   const res = await fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(15_000) });
   // @supabase/postgrest-js turns an empty 404 into 204 No Content (success), which would drop a blocked save.

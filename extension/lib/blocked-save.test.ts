@@ -16,7 +16,7 @@ const json = (status: number, body: unknown) => () => Response.json(body, { stat
 let disk: Record<string, unknown>;
 let saved: { rmp_id: number }[];
 /** Answers a request in place of the server, or returns undefined to let it through. */
-let intercept: (req: { method: string; path: string; body: any }) => Response | undefined;
+let intercept: (req: { method: string; path: string; body: any; auth: string | null }) => Response | undefined;
 let store: ReturnType<typeof createStore>;
 
 const local = () => disk[STATE_KEY] as Local;
@@ -49,7 +49,8 @@ beforeEach(async () => {
     if (origin !== ORIGIN) throw new Error(`Unexpected request to ${origin}`);
     const method = init.method ?? 'GET';
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
-    const answer = intercept({ method, path, body });
+    const auth = new Headers(init.headers).get('authorization');
+    const answer = intercept({ method, path, body, auth });
     if (answer) return answer;
     if (method === 'GET') {
       if (path.endsWith('/terms')) return Response.json([{ term_key: fall.key, label: fall.label, end_date: fall.endDate }]);
@@ -149,5 +150,33 @@ describe('saves answered by a web filter or proxy instead of the server', () => 
     intercept = () => new Response(null, { status: 404 });
     await expect(store.handle({ type: 'deleteAccount' })).rejects.toThrow();
     expect(disk[SESSION_KEY]).toBeDefined();
+  });
+});
+
+describe('a session that runs out in the middle of a sync', () => {
+  it('keeps the remaining changes and the list instead of continuing as an anonymous visitor', async () => {
+    await track(ada);
+    await track(bob);
+    intercept = page(403);
+    await store.handle({ type: 'setTermEnd', termKey: fall.key, endDate: '2026-12-20' });
+    await store.handle({ type: 'untrack', rmpId: ada.rmpId, termKey: fall.key });
+    expect(local().outbox.map((c) => c.type)).toEqual(['term', 'untrack']);
+
+    const anonymous: string[] = [];
+    intercept = ({ method, path, auth }) => {
+      if (path.startsWith('/auth/')) return page(403)(); // the refresh is blocked
+      if (auth !== 'Bearer test-access') {
+        // Row-level security hides every row from a visitor: reads are empty, and deletes "succeed" on nothing.
+        anonymous.push(`${method} ${path}`);
+        return method === 'GET' ? Response.json([]) : new Response(null, { status: 204 });
+      }
+      disk[SESSION_KEY] = session(-60); // runs out right after the first save
+      return undefined;
+    };
+    await store.handle({ type: 'sync' });
+
+    expect(local().outbox.map((c) => c.type)).toEqual(['untrack']);
+    expect(await names()).toEqual(['Bob']);
+    expect(anonymous).toEqual([]);
   });
 });
